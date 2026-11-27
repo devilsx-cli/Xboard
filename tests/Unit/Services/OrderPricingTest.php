@@ -70,6 +70,110 @@ class OrderPricingTest extends TestCase
         $this->assertSame(2000 - $upgrade->surplus_amount, $upgrade->total_amount);
     }
 
+    public function test_quarterly_upgrade_caps_only_the_current_month_by_traffic_usage(): void
+    {
+        $plan = $this->createPlan(30, ['reset_traffic_method' => Plan::RESET_TRAFFIC_FIRST_DAY_MONTH]);
+        $user = $this->createUser('buyer@example.com', [
+            'plan_id' => $plan->id,
+            'expired_at' => Carbon::parse('2026-04-01', 'UTC')->timestamp,
+            'transfer_enable' => 100 * 1073741824,
+            'd' => 80 * 1073741824,
+        ]);
+        $source = $this->createCompletedOrder($user, $plan, Carbon::parse('2026-01-01', 'UTC')->timestamp, [
+            'period' => Plan::PERIOD_QUARTERLY,
+            'total_amount' => 9000,
+        ]);
+        $target = $this->createPlan(60);
+        config(['app.timezone' => 'UTC']);
+
+        $this->travelTo(Carbon::parse('2026-02-15', 'UTC'), function () use ($user, $source, $target) {
+            admin_setting(['change_order_event_id' => 0]);
+            $timeOnly = new Order(['plan_id' => $target->id, 'period' => Plan::PERIOD_MONTHLY, 'total_amount' => 6000]);
+            (new OrderService($timeOnly))->setOrderType($user);
+            $this->assertSame(4500, $timeOnly->surplus_amount);
+
+            admin_setting(['change_order_event_id' => 1]);
+            $upgrade = OrderService::createFromRequest($user, $target, Plan::PERIOD_MONTHLY);
+
+            // February is worth 2800 cents, capped at 20%. March is worth 3100 cents.
+            $this->assertSame(3660, $upgrade->surplus_amount);
+            $this->assertSame(2340, $upgrade->total_amount);
+            $this->assertSame([$source->id], $upgrade->surplus_order_ids);
+        });
+    }
+
+    public function test_exhausted_yearly_allowance_has_no_value_in_the_current_year(): void
+    {
+        admin_setting(['change_order_event_id' => 1]);
+        $plan = $this->createPlan(100, ['reset_traffic_method' => Plan::RESET_TRAFFIC_YEARLY]);
+        $user = $this->createUser('buyer@example.com', [
+            'plan_id' => $plan->id,
+            'expired_at' => Carbon::parse('2027-01-01', 'UTC')->timestamp,
+            'transfer_enable' => 100 * 1073741824,
+            'd' => 100 * 1073741824,
+        ]);
+        $this->createCompletedOrder($user, $plan, Carbon::parse('2026-01-01', 'UTC')->timestamp, [
+            'period' => Plan::PERIOD_YEARLY,
+            'total_amount' => 10000,
+        ]);
+        $target = $this->createPlan(60);
+
+        $this->travelTo(Carbon::parse('2026-06-01', 'UTC'), function () use ($user, $target) {
+            $upgrade = OrderService::createFromRequest($user, $target, Plan::PERIOD_MONTHLY);
+
+            $this->assertSame(0, $upgrade->surplus_amount);
+            $this->assertSame(6000, $upgrade->total_amount);
+        });
+    }
+
+    public function test_early_renewal_keeps_its_own_paid_value_and_service_start(): void
+    {
+        admin_setting(['change_order_event_id' => 0]);
+        $plan = $this->createPlan(31);
+        $user = $this->createUser('buyer@example.com', [
+            'plan_id' => $plan->id,
+            'expired_at' => Carbon::parse('2026-03-01', 'UTC')->timestamp,
+        ]);
+        $this->createCompletedOrder($user, $plan, Carbon::parse('2026-01-01', 'UTC')->timestamp, ['total_amount' => 3100]);
+        $renewal = $this->createCompletedOrder($user, $plan, Carbon::parse('2026-01-20', 'UTC')->timestamp, [
+            'type' => Order::TYPE_RENEWAL,
+            'total_amount' => 5600,
+        ]);
+        $target = $this->createPlan(60);
+
+        $this->travelTo(Carbon::parse('2026-02-15', 'UTC'), function () use ($user, $target, $renewal) {
+            $upgrade = OrderService::createFromRequest($user, $target, Plan::PERIOD_MONTHLY);
+
+            $this->assertSame(2800, $upgrade->surplus_amount);
+            $this->assertSame([$renewal->id], $upgrade->surplus_order_ids);
+        });
+    }
+
+    public function test_one_time_upgrade_uses_only_the_current_paid_traffic_pack(): void
+    {
+        $plan = $this->createPlan(30);
+        $otherPlan = $this->createPlan(50);
+        $user = $this->createUser('buyer@example.com', [
+            'plan_id' => $plan->id,
+            'expired_at' => null,
+            'transfer_enable' => 100 * 1073741824,
+            'u' => 25 * 1073741824,
+        ]);
+        $source = $this->createCompletedOrder($user, $plan, time() - 200, [
+            'period' => Plan::PERIOD_ONETIME,
+            'total_amount' => 0,
+            'surplus_amount' => 10000,
+            'surplus_credit' => 2000,
+        ]);
+        $this->createCompletedOrder($user, $otherPlan, time() - 100, ['period' => Plan::PERIOD_ONETIME]);
+        $target = $this->createPlan(80);
+
+        $upgrade = OrderService::createFromRequest($user, $target, Plan::PERIOD_MONTHLY);
+
+        $this->assertSame(6000, $upgrade->surplus_amount);
+        $this->assertSame([$source->id], $upgrade->surplus_order_ids);
+    }
+
     private function createUser(string $email, array $attributes = []): User
     {
         return User::create($attributes + [
@@ -81,9 +185,9 @@ class OrderPricingTest extends TestCase
         ]);
     }
 
-    private function createPlan(float $price): Plan
+    private function createPlan(float $price, array $attributes = []): Plan
     {
-        return Plan::create([
+        return Plan::create($attributes + [
             'name' => 'Test Plan',
             'transfer_enable' => 100,
             'prices' => [Plan::PERIOD_MONTHLY => $price],
@@ -92,9 +196,9 @@ class OrderPricingTest extends TestCase
         ]);
     }
 
-    private function createCompletedOrder(User $user, Plan $plan, int $paidAt): Order
+    private function createCompletedOrder(User $user, Plan $plan, int $paidAt, array $attributes = []): Order
     {
-        return Order::create([
+        return Order::create($attributes + [
             'user_id' => $user->id,
             'plan_id' => $plan->id,
             'type' => Order::TYPE_NEW_PURCHASE,

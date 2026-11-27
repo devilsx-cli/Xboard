@@ -79,33 +79,49 @@ class TrafficResetService
   /**
    * Calculate the next traffic reset time for a user.
    */
-  public function calculateNextResetTime(User $user): ?Carbon
+  public function calculateNextResetTime(User $user, ?Carbon $from = null): ?Carbon
   {
-    if (
-      !$user->plan
-      || $user->plan->reset_traffic_method === Plan::RESET_TRAFFIC_NEVER
-      || ($user->plan->reset_traffic_method === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM
-        && (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY) === Plan::RESET_TRAFFIC_NEVER)
-      || $user->expired_at === NULL
-    ) {
+    if ($user->expired_at === null) {
       return null;
     }
 
-    $resetMethod = $user->plan->reset_traffic_method;
+    $now = $from?->copy()->setTimezone(config('app.timezone')) ?? Carbon::now(config('app.timezone'));
 
-    if ($resetMethod === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM) {
-      $resetMethod = (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY);
-    }
-
-    $now = Carbon::now(config('app.timezone'));
-
-    return match ($resetMethod) {
+    return match ($this->getEffectiveResetMethod($user->plan)) {
       Plan::RESET_TRAFFIC_FIRST_DAY_MONTH => $this->getNextMonthFirstDay($now),
       Plan::RESET_TRAFFIC_MONTHLY => $this->getNextMonthlyReset($user, $now),
       Plan::RESET_TRAFFIC_FIRST_DAY_YEAR => $this->getNextYearFirstDay($now),
       Plan::RESET_TRAFFIC_YEARLY => $this->getNextYearlyReset($user, $now),
       default => null,
     };
+  }
+
+  /** @return array{0: int, 1: int}|null */
+  public function getCurrentResetWindow(User $user, Carbon $at): ?array
+  {
+    $end = $this->calculateNextResetTime($user, $at);
+    if ($end === null) {
+      return null;
+    }
+
+    $method = $this->getEffectiveResetMethod($user->plan);
+    $months = in_array($method, [Plan::RESET_TRAFFIC_FIRST_DAY_YEAR, Plan::RESET_TRAFFIC_YEARLY], true) ? 12 : 1;
+    $start = $end->copy()->startOfMonth()->subMonths($months);
+    if (in_array($method, [Plan::RESET_TRAFFIC_MONTHLY, Plan::RESET_TRAFFIC_YEARLY], true)) {
+      $anchor = Carbon::createFromTimestamp($user->expired_at, config('app.timezone'));
+      $start->day(min($anchor->day, $start->daysInMonth))->setTime($anchor->hour, $anchor->minute, $anchor->second);
+    }
+
+    return [$start->timestamp, $end->timestamp];
+  }
+
+  private function getEffectiveResetMethod(?Plan $plan): ?int
+  {
+    if ($plan === null) {
+      return null;
+    }
+
+    return $plan->reset_traffic_method ?? (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY);
   }
 
   /**
@@ -202,17 +218,7 @@ class TrafficResetService
    */
   private function getResetTypeFromPlan(?Plan $plan): string
   {
-    if (!$plan) {
-      return TrafficResetLog::TYPE_MANUAL;
-    }
-
-    $resetMethod = $plan->reset_traffic_method;
-
-    if ($resetMethod === Plan::RESET_TRAFFIC_FOLLOW_SYSTEM) {
-      $resetMethod = (int) admin_setting('reset_traffic_method', Plan::RESET_TRAFFIC_MONTHLY);
-    }
-
-    return match ($resetMethod) {
+    return match ($this->getEffectiveResetMethod($plan)) {
       Plan::RESET_TRAFFIC_FIRST_DAY_MONTH => TrafficResetLog::TYPE_FIRST_DAY_MONTH,
       Plan::RESET_TRAFFIC_MONTHLY => TrafficResetLog::TYPE_MONTHLY,
       Plan::RESET_TRAFFIC_FIRST_DAY_YEAR => TrafficResetLog::TYPE_FIRST_DAY_YEAR,
