@@ -60,13 +60,18 @@ class CheckCommission extends Command
 
     public function autoPayCommission()
     {
-        $orders = Order::where('commission_status', 1)
-            ->where('invite_user_id', '!=', NULL)
-            ->get();
-        foreach ($orders as $order) {
-            try{
-                DB::beginTransaction();
-                if (!$this->payHandle($order->invite_user_id, $order)) {
+        $orderIds = Order::where('commission_status', 1)
+            ->whereNotNull('invite_user_id')
+            ->pluck('id');
+        foreach ($orderIds as $orderId) {
+            DB::beginTransaction();
+            try {
+                $order = Order::whereKey($orderId)
+                    ->where('commission_status', 1)
+                    ->whereNotNull('invite_user_id')
+                    ->lockForUpdate()
+                    ->first();
+                if (!$order || !$this->payHandle($order->invite_user_id, $order)) {
                     DB::rollBack();
                     continue;
                 }
@@ -76,7 +81,7 @@ class CheckCommission extends Command
                     continue;
                 }
                 DB::commit();
-            } catch (\Exception $e){
+            } catch (\Throwable $e) {
                 DB::rollBack();
                 throw $e;
             }
@@ -109,7 +114,6 @@ class CheckCommission extends Command
                 $inviter->increment('commission_balance', $commissionBalance);
             }
             if (!$inviter->save()) {
-                DB::rollBack();
                 return false;
             }
             CommissionLog::create([

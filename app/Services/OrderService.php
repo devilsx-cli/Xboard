@@ -337,13 +337,18 @@ class OrderService
         return $value;
     }
 
-    public function paid(string $callbackNo)
+    public function paid(string $callbackNo, ?int $paymentId = null, ?int $paidAmount = null)
     {
         try {
-            [$order, $shouldDispatch] = DB::transaction(function () use ($callbackNo) {
+            [$order, $shouldDispatch] = DB::transaction(function () use ($callbackNo, $paymentId, $paidAmount) {
                 $order = $this->lockCurrentOrder();
                 if (!$order) {
                     throw new \RuntimeException('Order not found.');
+                }
+                if ($paidAmount !== null && ($paidAmount <= 0
+                    || (int) $order->payment_id !== $paymentId
+                    || (int) $order->total_amount + (int) $order->handling_amount !== $paidAmount)) {
+                    throw new \RuntimeException('Payment does not match the order.');
                 }
                 if ((int) $order->status !== Order::STATUS_PENDING) {
                     return [$order, false];

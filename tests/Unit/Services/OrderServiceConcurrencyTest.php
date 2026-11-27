@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Services;
 
+use App\Console\Commands\CheckCommission;
 use App\Exceptions\ApiException;
 use App\Models\GiftCardCode;
 use App\Models\GiftCardTemplate;
@@ -11,7 +12,9 @@ use App\Models\User;
 use App\Services\GiftCardService;
 use App\Services\OrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
+use Plugin\Epay\Plugin as EpayPlugin;
 use Tests\TestCase;
 
 class OrderServiceConcurrencyTest extends TestCase
@@ -126,6 +129,87 @@ class OrderServiceConcurrencyTest extends TestCase
         $response->assertStatus(400);
         $this->assertSame(Order::STATUS_PENDING, Order::findOrFail($order->id)->status);
         $this->assertNull(User::findOrFail($user->id)->plan_id);
+    }
+
+    public function test_commission_settlement_skips_an_order_settled_after_listing(): void
+    {
+        $buyer = $this->makeUser();
+        $inviter = $this->makeUser([
+            'email' => 'inviter@example.com',
+            'uuid' => '00000000-0000-0000-0000-000000000002',
+            'token' => '0123456789abcdef0123456789abcdee',
+        ]);
+        $order = $this->makeOrder($buyer, $this->makePlan(), [
+            'status' => Order::STATUS_COMPLETED,
+            'commission_status' => 1,
+            'commission_balance' => 120,
+            'invite_user_id' => $inviter->id,
+        ]);
+        $settled = false;
+        DB::listen(function ($query) use ($order, $inviter, &$settled) {
+            $sql = str_replace(['"', '`'], '', $query->sql);
+            if (!$settled && str_starts_with($sql, 'select ')
+                && str_contains($sql, 'from v2_order where commission_status =')) {
+                $settled = true;
+                Order::whereKey($order->id)->update(['commission_status' => 2]);
+                User::whereKey($inviter->id)->increment('commission_balance', 120);
+            }
+        });
+
+        (new CheckCommission())->autoPayCommission();
+
+        $this->assertTrue($settled);
+        $this->assertSame(120, $inviter->fresh()->commission_balance);
+        $this->assertDatabaseMissing('v2_commission_log', ['trade_no' => $order->trade_no]);
+    }
+
+    public function test_paid_checks_the_current_payment_channel_and_amount_including_the_fee(): void
+    {
+        $user = $this->makeUser();
+        $order = $this->makeOrder($user, $this->makePlan(), [
+            'payment_id' => 1,
+            'total_amount' => 1100,
+            'handling_amount' => 30,
+        ]);
+        Order::whereKey($order->id)->update(['payment_id' => 2]);
+
+        $this->assertFalse((new OrderService($order))->paid('test-payment', 1, 1130));
+        $this->assertFalse((new OrderService($order))->paid('test-payment', 2, 1100));
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+        $this->assertNull($user->fresh()->plan_id);
+
+        $this->assertTrue((new OrderService($order))->paid('test-payment', 2, 1130));
+        $this->assertSame(Order::STATUS_COMPLETED, $order->fresh()->status);
+        $this->assertSame($order->plan_id, $user->fresh()->plan_id);
+        $this->assertTrue((new OrderService($order))->paid('test-payment', 2, 1130));
+        $this->assertSame(1, $user->fresh()->reset_count);
+    }
+
+    public function test_epay_accepts_empty_optional_fields_and_uses_exact_cents(): void
+    {
+        $plugin = new EpayPlugin('epay');
+        $secret = 'fixture-signing-secret';
+        $plugin->setConfig(['pid' => 'test-merchant', 'key' => $secret]);
+        $payload = [
+            'out_trade_no' => 'test-order',
+            'trade_no' => 'test-payment',
+            'trade_status' => 'TRADE_SUCCESS',
+            'pid' => 'test-merchant',
+            'param' => null,
+        ];
+
+        foreach (['11.30' => 1130, '11.3000' => 1130, '11.301' => null, '' => null] as $money => $expected) {
+            $params = $payload + ['money' => $money];
+            ksort($params);
+            $params['sign'] = md5(urldecode(http_build_query($params)) . $secret);
+            $result = $plugin->notify($params);
+
+            if ($expected === null) {
+                $this->assertFalse($result);
+            } else {
+                $this->assertSame($expected, $result['paid_amount']);
+            }
+        }
     }
 
     private function makeUser(array $overrides = []): User

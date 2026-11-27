@@ -84,7 +84,7 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             return false;
         }
         foreach ($params as $value) {
-            if (!is_string($value) && !is_int($value)) {
+            if ($value !== null && !is_string($value) && !is_int($value)) {
                 return false;
             }
         }
@@ -110,9 +110,18 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             return false;
         }
 
+        if (!preg_match('/\A([0-9]{1,10})(?:\.([0-9]{1,2})0*)?\z/', (string) ($params['money'] ?? ''), $money)) {
+            return false;
+        }
+        $paidAmount = (int) $money[1] * 100 + (int) str_pad($money[2] ?? '', 2, '0');
+        if ($paidAmount === 0) {
+            return false;
+        }
+
         return [
             'trade_no' => $params['out_trade_no'],
-            'callback_no' => $params['trade_no']
+            'callback_no' => $params['trade_no'],
+            'paid_amount' => $paidAmount,
         ];
     }
 }

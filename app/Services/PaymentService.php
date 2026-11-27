@@ -79,6 +79,11 @@ class PaymentService
         return $this->payment->notify($params);
     }
 
+    public function getPaymentId(): int
+    {
+        return (int) $this->config['id'];
+    }
+
     public function pay($order)
     {
         // custom notify domain name
