@@ -20,6 +20,7 @@ class ServerObserver
             NodeSyncService::notifyFullSync($server->id);
         } elseif ($server->wasChanged([
             'server_port',
+            'parent_id',
             'protocol_settings',
             'type',
             'route_ids',

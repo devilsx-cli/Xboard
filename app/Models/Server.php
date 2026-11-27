@@ -288,6 +288,7 @@ class Server extends Model
             'tls' => self::TLS_CONFIGURATION
         ],
         self::TYPE_ANYTLS => [
+            'alpn' => ['type' => 'string', 'default' => null],
             'padding_scheme' => [
                 'type' => 'array',
                 'default' => [
@@ -383,11 +384,20 @@ class Server extends Model
         }
 
         $config = self::CIPHER_CONFIGURATIONS[$cipher];
-        // Use parent's created_at if this is a child node
-        $serverCreatedAt = $this->parent_id ? $this->parent->created_at : $this->created_at;
-        $serverKey = Helper::getServerKey($serverCreatedAt, $config['serverKeySize']);
+        $serverKey = $this->getShadowsocksServerKey();
         $userKey = Helper::uuidToBase64($user->uuid, $config['userKeySize']);
         return "{$serverKey}:{$userKey}";
+    }
+
+    public function getShadowsocksServerKey(): ?string
+    {
+        $cipher = data_get($this, 'protocol_settings.cipher');
+        if (!isset(self::CIPHER_CONFIGURATIONS[$cipher])) {
+            return null;
+        }
+
+        $createdAt = $this->parent_id ? ($this->parent?->created_at ?? $this->created_at) : $this->created_at;
+        return Helper::getServerKey($createdAt, self::CIPHER_CONFIGURATIONS[$cipher]['serverKeySize']);
     }
 
     public static function normalizeType(?string $type): string | null

@@ -114,8 +114,8 @@ class ServerService
     // 获取路由规则
     public static function getRoutes(array $routeIds)
     {
-        $routes = ServerRoute::select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->get();
-        return $routes;
+        $routes = ServerRoute::select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->get()->keyBy('id');
+        return collect($routeIds)->unique()->map(fn($id) => $routes->get($id))->filter()->values();
     }
 
     /**
@@ -269,11 +269,7 @@ class ServerService
                 'cipher' => $protocolSettings['cipher'],
                 'plugin' => $protocolSettings['plugin'],
                 'plugin_opts' => $protocolSettings['plugin_opts'],
-                'server_key' => match ($protocolSettings['cipher']) {
-                        '2022-blake3-aes-128-gcm' => Helper::getServerKey($node->created_at, 16),
-                        '2022-blake3-aes-256-gcm' => Helper::getServerKey($node->created_at, 32),
-                        default => null,
-                    },
+                'server_key' => $node->getShadowsocksServerKey(),
             ],
             'vmess' => [
                 ...$baseConfig,
@@ -338,8 +334,10 @@ class ServerService
             'anytls' => [
                 ...$baseConfig,
                 'server_port' => (int) $serverPort,
-                'server_name' => $protocolSettings['tls']['server_name'],
-                'tls_settings' => $protocolSettings['tls'],
+                'server_name' => data_get($protocolSettings, 'tls.server_name'),
+                'tls_settings' => array_merge($protocolSettings['tls'] ?? [], array_filter([
+                    'alpn' => preg_split('/[\s,]+/', $protocolSettings['alpn'] ?? '', -1, PREG_SPLIT_NO_EMPTY),
+                ])) ?: null,
                 'padding_scheme' => $protocolSettings['padding_scheme'],
             ],
             'socks' => [
@@ -388,9 +386,7 @@ class ServerService
                 $certConfig['cert_mode'] = $certConfig['mode'];
                 unset($certConfig['mode']);
             }
-            if (data_get($certConfig, 'cert_mode') !== 'none') {
-                $response['cert_config'] = $certConfig;
-            }
+            $response['cert_config'] = $certConfig;
         }
 
         return $response;
