@@ -52,6 +52,36 @@ class NodeSyncService
     }
 
     /**
+     * Notify connected nodes about exhausted users after their usage is committed.
+     */
+    public static function notifyQuotaExceeded(array $userIds): int
+    {
+        $notified = 0;
+        foreach (array_chunk($userIds, 1000) as $chunk) {
+            $groups = User::toBase()
+                ->whereIn('id', $chunk)
+                ->where('group_id', '>', 0)
+                ->where('banned', 0)
+                ->where('transfer_enable', '>', 0)
+                ->whereRaw('u + d >= transfer_enable')
+                ->get(['id', 'group_id'])
+                ->groupBy('group_id');
+
+            foreach ($groups as $groupId => $users) {
+                $delta = $users->map(fn ($user) => ['id' => $user->id])->values()->all();
+                $serverIds = Server::whereJsonContains('group_ids', (string) $groupId)->pluck('id');
+                foreach ($serverIds as $serverId) {
+                    if (self::isNodeOnline($serverId)) {
+                        self::push($serverId, 'sync.user.delta', ['action' => 'remove', 'users' => $delta]);
+                        $notified++;
+                    }
+                }
+            }
+        }
+        return $notified;
+    }
+
+    /**
      * Push user changes (add/remove) to affected nodes
      */
     public static function notifyUserChanged(User $user): void

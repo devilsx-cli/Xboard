@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\User;
+use App\Services\NodeSyncService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -53,6 +54,12 @@ class TrafficFetchJob implements ShouldQueue
     {
         if ($userIds !== []) {
             Redis::sadd('traffic:pending_check', ...$userIds);
+            try {
+                NodeSyncService::notifyQuotaExceeded($userIds);
+            } catch (\Throwable $error) {
+                // The periodic checker can retry the notification without charging again.
+                report($error);
+            }
         }
     }
 }
