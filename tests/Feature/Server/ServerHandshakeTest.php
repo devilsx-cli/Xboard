@@ -4,9 +4,15 @@ namespace Tests\Feature\Server;
 
 use App\Models\Server;
 use App\Models\ServerMachine;
+use App\Models\User;
+use App\Support\Setting;
+use App\Utils\Helper;
+use App\WebSocket\NodeWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Tests\TestCase;
+use Workerman\Connection\TcpConnection;
+use Workerman\Protocols\Http\Request as UpgradeRequest;
 
 class ServerHandshakeTest extends TestCase
 {
@@ -112,6 +118,58 @@ class ServerHandshakeTest extends TestCase
         ]);
 
         $response->assertStatus(422);
+    }
+
+    public function test_worker_reloads_the_server_token_before_each_upgrade(): void
+    {
+        $worker = new NodeWorker('127.0.0.1', 8076);
+        $oldToken = 'server-token';
+        $this->assertSame($oldToken, admin_setting('server_token'));
+        (new Setting())->set('server_token', 'rotated-token');
+
+        foreach ([$oldToken => '401 Unauthorized', 'rotated-token' => '404 Not Found'] as $token => $status) {
+            $connection = $this->createMock(TcpConnection::class);
+            $connection->expects($this->once())->method('close')->with(
+                "HTTP/1.1 {$status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                true,
+            );
+
+            $worker->onWebSocketConnect($connection, new UpgradeRequest(
+                "GET /ws?node_id=999999&token={$token} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            ));
+        }
+    }
+
+    public function test_v2_report_retry_updates_counters_and_statistics_only_once(): void
+    {
+        config()->set('queue.default', 'sync');
+        $server = $this->makeServer();
+        $server->update(['rate' => 1.5]);
+        $user = User::create([
+            'email' => 'traffic@example.test',
+            'password' => 'unused',
+            'uuid' => Helper::guid(true),
+            'token' => Helper::guid(),
+        ]);
+        $payload = [
+            'token' => 'server-token',
+            'node_id' => $server->id,
+            'report_id' => 'cc6d80da-597b-47cc-b2e5-d512bd602afa',
+            'traffic' => [$user->id => [100, 200]],
+        ];
+
+        $this->postJson('/api/v2/server/report', $payload)->assertOk();
+        $this->postJson('/api/v2/server/report', $payload)->assertOk();
+        $this->assertDatabaseCount('v2_traffic_report', 1);
+        $this->assertDatabaseHas('v2_user', ['id' => $user->id, 'u' => 150, 'd' => 300]);
+        $this->assertDatabaseHas('v2_stat_user', ['user_id' => $user->id, 'u' => 150, 'd' => 300]);
+        $this->assertDatabaseHas('v2_server', ['id' => $server->id, 'u' => 100, 'd' => 200]);
+        $this->assertDatabaseHas('v2_stat_server', ['server_id' => $server->id, 'u' => 100, 'd' => 200]);
+
+        $payload['report_id'] = '82b7f50b-3a6a-40c9-84d5-7f2e12f44cb7';
+        $this->postJson('/api/v2/server/report', $payload)->assertOk();
+        $this->assertDatabaseCount('v2_traffic_report', 2);
+        $this->assertDatabaseHas('v2_user', ['id' => $user->id, 'u' => 300, 'd' => 600]);
     }
 
     private function makeServer(): Server

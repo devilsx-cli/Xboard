@@ -7,6 +7,7 @@ use App\Models\ServerMachine;
 use App\Services\DeviceStateService;
 use App\Services\NodeRegistry;
 use App\Services\ServerService;
+use App\Support\Setting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -125,10 +126,7 @@ class NodeWorker
     {
         $conn->authTimer = Timer::add(self::AUTH_TIMEOUT, function () use ($conn) {
             if (empty($conn->nodeId) && empty($conn->machineNodeIds)) {
-                $conn->close(json_encode([
-                    'event' => 'error',
-                    'data' => ['message' => 'auth timeout'],
-                ]));
+                $this->rejectHandshake($conn, '408 Request Timeout');
             }
         }, [], false);
     }
@@ -148,6 +146,9 @@ class NodeWorker
             Timer::del($conn->authTimer);
         }
 
+        // Workerman does not reset Laravel's request-scoped settings between handshakes.
+        app()->forgetInstance(Setting::class);
+
         // 判断认证模式
         if (!empty($params['machine_id'])) {
             $this->authenticateMachine($conn, $params);
@@ -165,20 +166,14 @@ class NodeWorker
         $nodeId = (int) ($params['node_id'] ?? 0);
 
         $serverToken = admin_setting('server_token', '');
-        if ($token === '' || $serverToken === '' || !hash_equals($serverToken, $token)) {
-            $conn->close(json_encode([
-                'event' => 'error',
-                'data' => ['message' => 'invalid token'],
-            ]));
+        if (!is_string($token) || $token === '' || $serverToken === '' || !hash_equals($serverToken, $token)) {
+            $this->rejectHandshake($conn, '401 Unauthorized');
             return;
         }
 
         $node = ServerService::getServer($nodeId, null);
         if (!$node) {
-            $conn->close(json_encode([
-                'event' => 'error',
-                'data' => ['message' => 'node not found'],
-            ]));
+            $this->rejectHandshake($conn, '404 Not Found');
             return;
         }
 
@@ -208,16 +203,17 @@ class NodeWorker
     {
         $machineId = (int) ($params['machine_id'] ?? 0);
         $token = $params['token'] ?? '';
+        if (!is_string($token) || $token === '') {
+            $this->rejectHandshake($conn, '401 Unauthorized');
+            return;
+        }
 
         $machine = ServerMachine::where('id', $machineId)
             ->where('token', $token)
             ->first();
 
         if (!$machine || !$machine->is_active) {
-            $conn->close(json_encode([
-                'event' => 'error',
-                'data' => ['message' => 'invalid machine credentials'],
-            ]));
+            $this->rejectHandshake($conn, '401 Unauthorized');
             return;
         }
 
@@ -258,6 +254,12 @@ class NodeWorker
         foreach ($nodes as $node) {
             NodeEventHandlers::pushFullSync($conn, $node);
         }
+    }
+
+    private function rejectHandshake(TcpConnection $conn, string $status): void
+    {
+        // A WebSocket frame cannot be sent before Workerman switches protocols.
+        $conn->close("HTTP/1.1 {$status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", true);
     }
 
     public function onMessage(TcpConnection $conn, $data): void

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\ReportTrafficJob;
 use App\Jobs\StatServerJob;
 use App\Jobs\StatUserJob;
 use App\Jobs\TrafficFetchJob;
@@ -114,8 +115,9 @@ class UserService
         return true;
     }
 
-    public function trafficFetch(Server $server, string $protocol, array $data)
+    public function trafficFetch(Server $server, string $protocol, array $data, ?string $reportId = null)
     {
+        $nodeId = $server->id;
         $server->rate = $server->getCurrentRate();
         $server = $server->toArray();
 
@@ -124,6 +126,11 @@ class UserService
         list($server, $protocol, $data) = HookManager::filter('traffic.before_process', [$server, $protocol, $data]);
 
         $reportedAt = time();
+        if ($reportId !== null) {
+            ReportTrafficJob::dispatch($nodeId, $reportId, $server, $data, $protocol, $reportedAt);
+            return;
+        }
+
         $dayStart = strtotime('today', $reportedAt);
         collect($data)->chunk(1000)->each(function ($chunk) use ($dayStart, $reportedAt, $server, $protocol) {
             TrafficFetchJob::dispatch($server, $chunk->toArray(), $protocol, $dayStart);

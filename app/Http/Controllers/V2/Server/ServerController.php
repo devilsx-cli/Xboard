@@ -45,12 +45,13 @@ class ServerController extends Controller
     public function report(Request $request): JsonResponse
     {
         $node = $request->attributes->get('node_info');
+        $reportId = $request->validate(['report_id' => 'sometimes|required|uuid'])['report_id'] ?? null;
 
         ServerService::touchNode($node);
 
         $traffic = $request->input('traffic');
         if (is_array($traffic) && !empty($traffic)) {
-            ServerService::processTraffic($node, $traffic);
+            ServerService::processTraffic($node, $traffic, $reportId === null ? null : strtolower($reportId));
         }
 
         $alive = $request->input('alive');

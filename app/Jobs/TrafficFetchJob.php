@@ -31,8 +31,12 @@ class TrafficFetchJob implements ShouldQueue
 
     public function handle(): void
     {
-        $userIds = array_keys($this->data);
+        $this->applyTraffic();
+        self::queueQuotaChecks(array_keys($this->data));
+    }
 
+    public function applyTraffic(): void
+    {
         foreach ($this->data as $uid => $v) {
             User::where('id', $uid)
                 ->incrementEach(
@@ -43,8 +47,11 @@ class TrafficFetchJob implements ShouldQueue
                     ['t' => time()]
                 );
         }
+    }
 
-        if (!empty($userIds)) {
+    public static function queueQuotaChecks(array $userIds): void
+    {
+        if ($userIds !== []) {
             Redis::sadd('traffic:pending_check', ...$userIds);
         }
     }
