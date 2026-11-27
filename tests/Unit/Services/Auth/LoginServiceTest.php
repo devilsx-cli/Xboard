@@ -41,6 +41,7 @@ class LoginServiceTest extends TestCase
     public function test_reset_password_accepts_matching_cached_email_code(): void
     {
         $user = $this->createUser('user@example.com', 'old-password');
+        $user->createToken('existing session');
         Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $user->email), 123456, 300);
 
         [$success, $result] = $this->service->resetPassword($user->email, '123456', 'new-password');
@@ -50,6 +51,7 @@ class LoginServiceTest extends TestCase
 
         $user->refresh();
         $this->assertTrue(password_verify('new-password', $user->password));
+        $this->assertSame(0, $user->tokens()->count());
         $this->assertNull(Cache::get(CacheKey::get('EMAIL_VERIFY_CODE', $user->email)));
     }
 

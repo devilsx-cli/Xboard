@@ -312,9 +312,12 @@ class MailService
             'subject' => $params['subject'],
             'template_name' => $params['template_name'],
             'error' => $error,
-            'config' => config('mail')
         ];
-        MailLog::create($log);
+        try {
+            MailLog::create($log);
+        } catch (\Exception $e) {
+            Log::error('Failed to record email delivery result.', ['exception' => $e]);
+        }
         return $log;
     }
 

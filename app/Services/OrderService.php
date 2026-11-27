@@ -87,7 +87,7 @@ class OrderService
                 'plan_id' => $plan->id,
                 'period' => $newPeriod,
                 'trade_no' => Helper::generateOrderNo(),
-                'total_amount' => (int) (optional($plan->prices)[$newPeriod] * 100),
+                'total_amount' => (int) round($plan->prices[$newPeriod] * 100),
             ]);
 
             $orderService = new self($order);
@@ -213,10 +213,13 @@ class OrderService
     public function setVipDiscount(User $user)
     {
         $order = $this->order;
+        $amountAfterCoupon = $order->total_amount - ($order->discount_amount ?? 0);
         if ($user->discount) {
-            $order->discount_amount = $order->discount_amount + ($order->total_amount * ($user->discount / 100));
+            $vipDiscount = (int) round($amountAfterCoupon * ($user->discount / 100));
+            $order->discount_amount += $vipDiscount;
+            $amountAfterCoupon -= $vipDiscount;
         }
-        $order->total_amount = $order->total_amount - $order->discount_amount;
+        $order->total_amount = $amountAfterCoupon;
     }
 
     public function setInvite(User $user): void
@@ -244,11 +247,8 @@ class OrderService
 
         if (!$isCommission)
             return;
-        if ($inviter->commission_rate) {
-            $order->commission_balance = $order->total_amount * ($inviter->commission_rate / 100);
-        } else {
-            $order->commission_balance = $order->total_amount * (admin_setting('invite_commission', 10) / 100);
-        }
+        $commissionRate = $inviter->commission_rate ?: admin_setting('invite_commission', 10);
+        $order->commission_balance = (int) round($order->total_amount * ($commissionRate / 100));
     }
 
     private function haveValidOrder(User $user): Order|null
@@ -286,25 +286,47 @@ class OrderService
         } else {
             $orders = Order::query()
                 ->where('user_id', $user->id)
-                ->whereNotIn('period', [Plan::PERIOD_RESET_TRAFFIC, Plan::PERIOD_ONETIME])
+                ->where('plan_id', $user->plan_id)
                 ->where('status', Order::STATUS_COMPLETED)
+                ->orderByRaw('COALESCE(paid_at, created_at)')
+                ->orderBy('id')
                 ->get();
 
-            if ($orders->isEmpty()) {
+            $orderAmountSum = $orderMonthSum = $firstOrderAt = $periodEnd = 0;
+            $surplusOrderIds = [];
+
+            foreach ($orders as $previousOrder) {
+                $months = self::STR_TO_TIME[PlanService::getPeriodKey($previousOrder->period)] ?? 0;
+                if ($months === 0) {
+                    continue;
+                }
+
+                $paidAt = (int) ($previousOrder->paid_at ?: $previousOrder->created_at);
+                $startsNewPeriod = $paidAt >= $periodEnd || in_array((int) $previousOrder->type, [
+                    Order::TYPE_NEW_PURCHASE, Order::TYPE_UPGRADE,
+                ], true);
+                if ($startsNewPeriod) {
+                    $firstOrderAt = $periodEnd = $paidAt;
+                    $orderAmountSum = $orderMonthSum = 0;
+                    $surplusOrderIds = [];
+                }
+
+                $periodEnd = Carbon::createFromTimestamp($periodEnd)->addMonths($months)->timestamp;
+                $orderMonthSum += $months;
+                $orderAmountSum += $previousOrder->total_amount + $previousOrder->balance_amount
+                    + $previousOrder->surplus_amount - $previousOrder->surplus_credit;
+                $surplusOrderIds[] = $previousOrder->id;
+            }
+
+            $totalSeconds = $periodEnd - $firstOrderAt;
+            $remainSeconds = min($periodEnd, (int) $user->expired_at) - now()->timestamp;
+            if ($totalSeconds <= 0 || $remainSeconds <= 0) {
                 $order->surplus_amount = 0;
                 $order->surplus_order_ids = [];
                 return;
             }
 
-            $orderAmountSum = $orders->sum(fn($item) => $item->total_amount + $item->balance_amount + $item->surplus_amount - $item->surplus_credit);
-            $orderMonthSum = $orders->sum(fn($item) => self::STR_TO_TIME[PlanService::getPeriodKey($item->period)] ?? 0);
-            $firstOrderAt = $orders->min('created_at');
-            $expiredAt = Carbon::createFromTimestamp($firstOrderAt)->addMonths($orderMonthSum);
-
-            $now = now();
-            $totalSeconds = $expiredAt->timestamp - $firstOrderAt;
-            $remainSeconds = max(0, $expiredAt->timestamp - $now->timestamp);
-            $cycleRatio = $totalSeconds > 0 ? $remainSeconds / $totalSeconds : 0;
+            $cycleRatio = min(1, $remainSeconds / $totalSeconds);
 
             $plan = Plan::find($user->plan_id);
             $totalTraffic = $plan?->transfer_enable * $orderMonthSum;
@@ -319,7 +341,7 @@ class OrderService
 
 
             $order->surplus_amount = (int) max(0, $orderAmountSum * $ratio);
-            $order->surplus_order_ids = $orders->pluck('id')->all();
+            $order->surplus_order_ids = $surplusOrderIds;
         }
     }
 

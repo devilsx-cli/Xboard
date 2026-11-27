@@ -180,14 +180,13 @@ class Shadowrocket extends AbstractProtocol
         ];
 
         // 判断是否开启xtls
-        if (data_get($protocol_settings, 'flow')) {
+        if (data_get($protocol_settings, 'tls') && data_get($protocol_settings, 'flow')) {
             $xtlsMap = [
                 'none' => 0,
                 'xtls-rprx-direct' => 1,
                 'xtls-rprx-vision' => 2
             ];
             if (array_key_exists(data_get($protocol_settings, 'flow'), $xtlsMap)) {
-                $config['tls'] = 1;
                 $config['xtls'] = $xtlsMap[data_get($protocol_settings, 'flow')];
             }
         }

@@ -26,6 +26,18 @@ class Surge extends AbstractProtocol
         'surge.hysteria.protocol_settings.version' => [2 => '2398'],
     ];
 
+    protected function isCompatible($server)
+    {
+        if ($server['type'] === Server::TYPE_HYSTERIA && (int) data_get($server, 'protocol_settings.version') === 2
+            && filled($this->clientVersion) && str_contains($this->clientVersion, '.')) {
+            // Some Surge clients identify by release version instead of build number.
+            $isMac = preg_match('/\b(mac|macos|macintosh)\b/i', $this->userAgent ?? '') === 1;
+            return version_compare($this->clientVersion, $isMac ? '5.4.0' : '5.8.0', '>=');
+        }
+
+        return parent::isCompatible($server);
+    }
+
     public function handle()
     {
         $servers = $this->servers;
@@ -60,8 +72,11 @@ class Surge extends AbstractProtocol
                 $proxyGroup .= $item['name'] . ', ';
             }
             if ($item['type'] === Server::TYPE_HYSTERIA) {
-                $proxies .= self::buildHysteria($item['password'], $item);
-                $proxyGroup .= $item['name'] . ', ';
+                $proxy = self::buildHysteria($item['password'], $item);
+                if ($proxy !== '') {
+                    $proxies .= $proxy;
+                    $proxyGroup .= $item['name'] . ', ';
+                }
             }
             if ($item['type'] === Server::TYPE_ANYTLS) {
                 $proxies .= self::buildAnyTLS($item['password'], $item);
@@ -171,16 +186,7 @@ class Surge extends AbstractProtocol
                     array_push($config, "sni={$tlsSettings['server_name']}");
             }
         }
-        if (data_get($protocol_settings, 'network') === 'ws') {
-            array_push($config, 'ws=true');
-            if (data_get($protocol_settings, 'network_settings')) {
-                $wsSettings = data_get($protocol_settings, 'network_settings');
-                if (data_get($wsSettings, 'path'))
-                    array_push($config, "ws-path={$wsSettings['path']}");
-                if (data_get($wsSettings, 'headers.Host'))
-                    array_push($config, "ws-headers=Host:{$wsSettings['headers']['Host']}");
-            }
-        }
+        array_push($config, ...self::webSocketOptions($protocol_settings));
 
         $uri = implode(',', $config);
         $uri .= "\r\n";
@@ -202,10 +208,27 @@ class Surge extends AbstractProtocol
         if (data_get($protocol_settings, 'tls_settings.allow_insecure', false)) {
             $config[] = 'skip-cert-verify=true';
         }
+        array_push($config, ...self::webSocketOptions($protocol_settings));
         $config = array_filter($config);
         $uri = implode(',', $config);
         $uri .= "\r\n";
         return $uri;
+    }
+
+    private static function webSocketOptions(array $settings): array
+    {
+        if (data_get($settings, 'network') !== 'ws') {
+            return [];
+        }
+
+        $options = ['ws=true'];
+        if ($path = data_get($settings, 'network_settings.path')) {
+            $options[] = "ws-path={$path}";
+        }
+        if ($host = data_get($settings, 'network_settings.headers.Host')) {
+            $options[] = "ws-headers=Host:{$host}";
+        }
+        return $options;
     }
 
     //参考文档: https://manual.nssurge.com/policy/proxy.html
@@ -253,6 +276,11 @@ class Surge extends AbstractProtocol
         }
         if (data_get($protocol_settings, 'tls.allow_insecure')) {
             $config[] = !!data_get($protocol_settings, 'tls.allow_insecure') ? 'skip-cert-verify=true' : 'skip-cert-verify=false';
+        }
+        $obfsType = data_get($protocol_settings, 'obfs.type') ?: 'salamander';
+        $obfsPassword = data_get($protocol_settings, 'obfs.password');
+        if (data_get($protocol_settings, 'obfs.open') && $obfsType === 'salamander' && filled($obfsPassword)) {
+            $config[] = "salamander-password={$obfsPassword}";
         }
         $config = array_filter($config);
         $uri = implode(',', $config);

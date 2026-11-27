@@ -22,6 +22,7 @@ class StatServerJob implements ShouldQueue
     protected array $server;
     protected string $protocol;
     protected string $recordType;
+    protected ?int $reportedAt = null;
 
     public $tries = 3;
     public $timeout = 60;
@@ -38,20 +39,20 @@ class StatServerJob implements ShouldQueue
     /**
      * Create a new job instance.
      */
-    public function __construct(array $server, array $data, $protocol, string $recordType = 'd')
+    public function __construct(array $server, array $data, $protocol, string $recordType = 'd', ?int $reportedAt = null)
     {
         $this->onQueue('stat');
         $this->data = $data;
         $this->server = $server;
         $this->protocol = $protocol;
         $this->recordType = $recordType;
+        $this->reportedAt = $reportedAt ?? time();
     }
 
     public function handle(): void
     {
-        $recordAt = $this->recordType === 'm'
-            ? strtotime(date('Y-m-01'))
-            : strtotime(date('Y-m-d'));
+        $reportedAt = $this->reportedAt ?? time();
+        $recordAt = strtotime(date($this->recordType === 'm' ? 'Y-m-01' : 'Y-m-d', $reportedAt));
 
         $u = $d = 0;
         foreach ($this->data as $traffic) {
@@ -60,8 +61,10 @@ class StatServerJob implements ShouldQueue
         }
 
         try {
-            $this->processServerStat($u, $d, $recordAt);
-            $this->updateServerTraffic($u, $d);
+            DB::transaction(function () use ($u, $d, $recordAt) {
+                $this->processServerStat($u, $d, $recordAt);
+                $this->updateServerTraffic($u, $d);
+            }, 3);
         } catch (\Exception $e) {
             Log::error('StatServerJob failed for server ' . $this->server['id'] . ': ' . $e->getMessage());
             throw $e;
@@ -92,33 +95,19 @@ class StatServerJob implements ShouldQueue
 
     protected function processServerStatForSqlite(int $u, int $d, int $recordAt): void
     {
-        DB::transaction(function () use ($u, $d, $recordAt) {
-            $existingRecord = StatServer::where([
-                'record_at' => $recordAt,
-                'server_id' => $this->server['id'],
-                'server_type' => $this->protocol,
-                'record_type' => $this->recordType,
-            ])->first();
+        $attributes = [
+            'record_at' => $recordAt,
+            'server_id' => $this->server['id'],
+            'server_type' => $this->protocol,
+            'record_type' => $this->recordType,
+        ];
+        $record = StatServer::where($attributes)->first();
 
-            if ($existingRecord) {
-                $existingRecord->update([
-                    'u' => $existingRecord->u + $u,
-                    'd' => $existingRecord->d + $d,
-                    'updated_at' => time(),
-                ]);
-            } else {
-                StatServer::create([
-                    'record_at' => $recordAt,
-                    'server_id' => $this->server['id'],
-                    'server_type' => $this->protocol,
-                    'record_type' => $this->recordType,
-                    'u' => $u,
-                    'd' => $d,
-                    'created_at' => time(),
-                    'updated_at' => time(),
-                ]);
-            }
-        }, 3);
+        if ($record) {
+            $record->update(['u' => $record->u + $u, 'd' => $record->d + $d]);
+        } else {
+            StatServer::create($attributes + ['u' => $u, 'd' => $d]);
+        }
     }
 
     protected function processServerStatForOtherDatabases(int $u, int $d, int $recordAt): void

@@ -700,6 +700,7 @@ class ClashMeta extends AbstractProtocol
 
         // 如果配置了端口范围
         if (isset($server['ports'])) {
+            unset($array['port']);
             $array['port-range'] = $server['ports'];
         }
 

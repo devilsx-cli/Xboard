@@ -141,6 +141,13 @@ abstract class AbstractProtocol
      */
     private function checkRequirements(array $requirements, array $server): bool
     {
+        $minVersion = $requirements['base_version'] ?? null;
+        if (is_string($minVersion) && filled($this->clientVersion)
+            && str_contains($minVersion, '.') === str_contains($this->clientVersion, '.')
+            && version_compare($this->clientVersion, $minVersion, '<')) {
+            return false;
+        }
+
         foreach ($requirements as $field => $filterRule) {
             if (in_array($field, ['base_version', 'incompatible'])) {
                 continue;

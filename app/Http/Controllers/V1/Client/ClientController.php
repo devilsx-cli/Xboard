@@ -63,7 +63,7 @@ class ClientController extends Controller
         $requestedTypes = $this->parseRequestedTypes($request->input('types'));
         $filterKeywords = $this->parseFilterKeywords($request->input('filter'));
 
-        $protocolClassName = app('protocols.manager')->matchProtocolClassName($clientInfo['flag'])
+        $protocolClassName = app('protocols.manager')->matchProtocolClassName($clientInfo['name'] ?? $clientInfo['flag'])
             ?? General::class;
 
         $serversFiltered = $this->filterServers(
@@ -81,7 +81,7 @@ class ClientController extends Controller
             'servers' => $serversFiltered,
             'clientName' => $clientInfo['name'] ?? null,
             'clientVersion' => $clientInfo['version'] ?? null,
-            'userAgent' => $clientInfo['flag'] ?? null
+            'userAgent' => $request->header('User-Agent') ?: $clientInfo['flag'],
         ]);
 
         return $protocolInstance->handle();
@@ -126,7 +126,7 @@ class ClientController extends Controller
     {
         return collect($servers)->filter(function ($server) use ($allowedTypes, $filterKeywords) {
             // Condition 1: Server type must be in the list of allowed types
-            if ($allowedTypes && !in_array($server['type'], $allowedTypes)) {
+            if (!in_array($server['type'], $allowedTypes, true)) {
                 return false; // Filter out (don't keep)
             }
 
@@ -147,38 +147,33 @@ class ClientController extends Controller
 
     private function getClientInfo(Request $request): array
     {
-        $flag = strtolower($request->input('flag') ?? $request->header('User-Agent', ''));
+        $userAgent = strtolower($request->header('User-Agent', ''));
+        $flag = strtolower($request->input('flag') ?? $userAgent);
+        $flags = app('protocols.flags');
 
         $clientName = null;
         $clientVersion = null;
 
-        if (preg_match('/([a-zA-Z0-9\-_]+)[\/\s]+(v?[0-9]+(?:\.[0-9]+){0,2})/', $flag, $matches)) {
-            $potentialName = strtolower($matches[1]);
-            $clientVersion = preg_replace('/^v/', '', $matches[2]);
-
-            if (in_array($potentialName, app('protocols.flags'))) {
-                $clientName = $potentialName;
+        preg_match_all('/([a-z0-9_-]+)[\/\s]+v?[0-9]+(?:\.[0-9]+){0,2}/', $flag, $products, PREG_SET_ORDER);
+        foreach ($products as $product) {
+            if (in_array($product[1], $flags, true)) {
+                $clientName = $product[1];
+                break;
             }
         }
 
-        if (!$clientName) {
-            $flags = collect(app('protocols.flags'))->sortByDesc(fn($f) => strlen($f))->values()->all();
-            foreach ($flags as $name) {
-                if (stripos($flag, $name) !== false) {
+        if ($clientName === null) {
+            foreach (collect($flags)->sortByDesc(fn($name) => strlen($name)) as $name) {
+                if (str_contains($flag, $name)) {
                     $clientName = $name;
-                    if (!$clientVersion) {
-                        $pattern = '/' . preg_quote($name, '/') . '[\/\s]+(v?[0-9]+(?:\.[0-9]+){0,2})/i';
-                        if (preg_match($pattern, $flag, $vMatches)) {
-                            $clientVersion = preg_replace('/^v/', '', $vMatches[1]);
-                        }
-                    }
                     break;
                 }
             }
         }
 
-        if (!$clientVersion) {
-            if (preg_match('/\/v?(\d+(?:\.\d+){0,2})/', $flag, $matches)) {
+        if ($clientName !== null) {
+            $versionPattern = '/' . preg_quote($clientName, '/') . '[\/\s]+v?(\d+(?:\.\d+){0,2})/';
+            if (preg_match($versionPattern, $flag, $matches) || preg_match($versionPattern, $userAgent, $matches)) {
                 $clientVersion = $matches[1];
             }
         }

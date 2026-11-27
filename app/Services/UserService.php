@@ -123,11 +123,12 @@ class UserService
         // Compatible with legacy hook
         list($server, $protocol, $data) = HookManager::filter('traffic.before_process', [$server, $protocol, $data]);
 
-        $timestamp = strtotime(date('Y-m-d'));
-        collect($data)->chunk(1000)->each(function ($chunk) use ($timestamp, $server, $protocol) {
-            TrafficFetchJob::dispatch($server, $chunk->toArray(), $protocol, $timestamp);
-            StatUserJob::dispatch($server, $chunk->toArray(), $protocol, 'd');
-            StatServerJob::dispatch($server, $chunk->toArray(), $protocol, 'd');
+        $reportedAt = time();
+        $dayStart = strtotime('today', $reportedAt);
+        collect($data)->chunk(1000)->each(function ($chunk) use ($dayStart, $reportedAt, $server, $protocol) {
+            TrafficFetchJob::dispatch($server, $chunk->toArray(), $protocol, $dayStart);
+            StatUserJob::dispatch($server, $chunk->toArray(), $protocol, 'd', $reportedAt);
+            StatServerJob::dispatch($server, $chunk->toArray(), $protocol, 'd', $reportedAt);
         });
     }
 
@@ -220,6 +221,7 @@ class UserService
         $user->group_id = $plan->group_id;
         $user->transfer_enable = $plan->transfer_enable * 1073741824;
         $user->speed_limit = $plan->speed_limit;
+        $user->device_limit = $plan->device_limit;
 
         if ($expiredAt) {
             $user->expired_at = $expiredAt;
@@ -282,5 +284,6 @@ class UserService
         $user->group_id = $plan->group_id;
         $user->expired_at = time() + (admin_setting('try_out_hour', 1) * 3600);
         $user->speed_limit = $plan->speed_limit;
+        $user->device_limit = $plan->device_limit;
     }
 }

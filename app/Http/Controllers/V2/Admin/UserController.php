@@ -287,10 +287,15 @@ class UserController extends Controller
             $params['group_id'] = $plan->group_id;
         }
         // 处理邀请用户
-        if ($request->input('invite_user_email') && $inviteUser = User::byEmail($request->input('invite_user_email'))->first()) {
-            $params['invite_user_id'] = $inviteUser->id;
-        } else {
-            $params['invite_user_id'] = null;
+        if (array_key_exists('invite_user_email', $params)) {
+            $inviterEmail = $params['invite_user_email'];
+            unset($params['invite_user_email']);
+
+            $inviter = $inviterEmail === null ? null : User::byEmail($inviterEmail)->first();
+            if ($inviterEmail !== null && !$inviter) {
+                return $this->fail([422, '邀请人不存在']);
+            }
+            $params['invite_user_id'] = $inviter?->id;
         }
 
         if (isset($params['banned']) && (int) $params['banned'] === 1) {

@@ -95,6 +95,10 @@ class OrderController extends Controller
 
         // Handle operator-based filtering
         if (!is_string($value) || !str_contains($value, ':')) {
+            if ($field === 'user_id' && (is_int($value) || (is_string($value) && ctype_digit($value)))) {
+                $query->where($field, '=', $value);
+                return;
+            }
             $query->where($field, 'like', "%{$value}%");
             return;
         }
