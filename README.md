@@ -1,109 +1,31 @@
 # Xboard
 
-<div align="center">
+基于 [cedar2025/Xboard](https://github.com/cedar2025/Xboard) 的面板维护分支。本仓库同步上游改动，优先处理流量统计、订单折抵和节点联调。节点项目见 [Xboard-Node](https://github.com/devilsx-cli/Xboard-Node)。
 
-[![Telegram](https://img.shields.io/badge/Telegram-Channel-blue)](https://t.me/XboardOfficial)
-![PHP](https://img.shields.io/badge/PHP-8.2.35+-green.svg)
-![MySQL](https://img.shields.io/badge/MySQL-5.7+-blue.svg)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+## 部署（aaPanel + Docker）
 
-</div>
-
-## 📖 Introduction
-
-Xboard is a modern panel system built on Laravel 11, focusing on providing a clean and efficient user experience.
-
-## ✨ Features
-
-- 🚀 Built with Laravel 12 + Octane for significant performance gains
-- 🎨 Redesigned admin interface (React + Shadcn UI)
-- 📱 Modern user frontend (Vue3 + TypeScript)
-- 🐳 Ready-to-use Docker deployment solution
-- 🎯 Optimized system architecture for better maintainability
-
-## 🚀 Quick Start
+在 aaPanel 中准备 Nginx、MySQL 和站点域名，并在服务器上安装 Docker 和 Docker Compose。面板容器需要 PHP 8.2.35 或以上版本。以下命令在仓库目录执行，适用于首次安装。
 
 ```bash
-git clone -b compose --depth 1 https://github.com/cedar2025/Xboard && \
-cd Xboard && \
-docker compose run -it --rm \
-    -e ENABLE_SQLITE=true \
-    -e ENABLE_REDIS=true \
-    -e ADMIN_ACCOUNT=admin@demo.com \
-    xboard php artisan xboard:install && \
+cp -n compose.host.sample.yaml compose.yaml
+cp -n .env.example .env
+docker compose run --rm -it xboard php artisan xboard:install
 docker compose up -d
 ```
 
-> After installation, visit: http://SERVER_IP:7001  
-> ⚠️ Make sure to save the admin credentials shown during installation
+按安装向导填写数据库配置，并保存输出的管理入口和账号。将 aaPanel 的 Nginx 反向代理指向 `http://127.0.0.1:7001`，并启用 WebSocket 转发。配置示例见 [aaPanel + Docker 部署文档](docs/en/installation/aapanel-docker.md)。
 
-## 📖 Documentation
+## 更新已有面板
 
-### 🔄 Upgrade Notice
-> 🚨 **Important:** This version involves significant changes. Please strictly follow the upgrade documentation and backup your database before upgrading. Note that upgrading and migration are different processes, do not confuse them.
+在原部署目录备份数据库、`.env` 和 `compose.yaml`，继续使用原来的数据库和挂载卷。选择要部署的镜像版本后执行：
 
-### Development Guides
-- [Plugin Development Guide](./docs/en/development/plugin-development-guide.md) - Complete guide for developing XBoard plugins
-
-### Deployment Guides
-
-PHP **8.2.35 or later** is required. Use the latest security patch for your PHP release series. Docker deployments must meet this requirement inside the container.
-
-- [Deploy with 1Panel](./docs/en/installation/1panel.md)
-- [Deploy with Docker Compose](./docs/en/installation/docker-compose.md)
-- [Deploy with aaPanel](./docs/en/installation/aapanel.md)
-- [Deploy with aaPanel + Docker](./docs/en/installation/aapanel-docker.md) (Recommended)
-
-### Migration Guides
-- [Migrate from v2board dev](./docs/en/migration/v2board-dev.md)
-- [Migrate from v2board 1.7.4](./docs/en/migration/v2board-1.7.4.md)
-- [Migrate from v2board 1.7.3](./docs/en/migration/v2board-1.7.3.md)
-
-## 🛠️ Tech Stack
-
-- Backend: Laravel 11 + Octane
-- Admin Panel: React + Shadcn UI + TailwindCSS
-- User Frontend: Vue3 + TypeScript + NaiveUI
-- Deployment: Docker + Docker Compose
-- Caching: Redis + Octane Cache
-
-## 📷 Preview
-![Admin Preview](./docs/images/admin.png)
-
-![User Preview](./docs/images/user.png)
-
-## ⚠️ Disclaimer
-
-This project is for learning and communication purposes only. Users are responsible for any consequences of using this project.
-
-## ❤️ Support The Project
-
-If this project has helped you, donations are appreciated. They help support ongoing maintenance and would make me very happy.
-
-TRC20: `TLypStEWsVrj6Wz9mCxbXffqgt5yz3Y4XB`
-
-## 🌟 Maintenance Notice
-
-This project is currently under light maintenance. We will:
-- Fix critical bugs and security issues
-- Review and merge important pull requests
-- Provide necessary updates for compatibility
-
-However, new feature development may be limited.
-
-## 🔔 Important Notes
-
-1. Restart required after modifying admin path:
 ```bash
-docker compose restart
+docker compose pull
+docker compose up -d
 ```
 
-2. For aaPanel installations, restart the Octane daemon process
+当前模板使用上游镜像。待本仓库发布镜像后，通过修改 `compose.yaml` 的 `image` 切换到本仓库的版本。生产更新前请确认该版本的数据库迁移说明。
 
-## 🤝 Contributing
+## 许可证
 
-Issues and Pull Requests are welcome to help improve the project.
-
-## 📈 Star History
-
-[![Stargazers over time](https://starchart.cc/cedar2025/Xboard.svg)](https://starchart.cc/cedar2025/Xboard)
+[MIT](LICENSE)
