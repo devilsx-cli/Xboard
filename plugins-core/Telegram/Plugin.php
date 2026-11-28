@@ -85,7 +85,9 @@ class Plugin extends AbstractPlugin
     $affmoney = $user->commission_balance / 100;
     $plan = $user->plan;
     $ip = request()?->ip() ?? '';
-    $region = $ip ? (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? (new \Ip2Region())->simple($ip) : 'NULL') : '';
+    $region = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+      ? (new \Ip2Region())->simple($ip)
+      : (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? 'IPv6（归属地未知）' : '未知');
     $TGmessage = "📮 *工单提醒* #{$ticket->id}\n";
     $TGmessage .= "━━━━━━━━━━━━━━━━━━━━\n";
     $TGmessage .= "📧 邮箱: `{$user->email}`\n";

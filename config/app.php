@@ -28,6 +28,8 @@ return [
 
     'env' => env('APP_ENV', 'production'),
 
+    'additional_trusted_proxies' => preg_split('/[\s,]+/', (string) env('TRUSTED_PROXY_CIDRS', ''), -1, PREG_SPLIT_NO_EMPTY),
+
     /*
     |--------------------------------------------------------------------------
     | Application Debug Mode

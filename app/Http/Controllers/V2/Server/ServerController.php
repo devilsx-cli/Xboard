@@ -8,6 +8,7 @@ use App\WebSocket\NodeWorker;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class ServerController extends Controller
 {
@@ -45,13 +46,23 @@ class ServerController extends Controller
     public function report(Request $request): JsonResponse
     {
         $node = $request->attributes->get('node_info');
-        $reportId = $request->validate(['report_id' => 'sometimes|required|uuid'])['report_id'] ?? null;
+        $reportIds = $request->validate([
+            'report_id' => 'sometimes|required|uuid',
+            'confirmed_report_id' => 'sometimes|required|uuid',
+        ]);
+        $reportId = isset($reportIds['report_id']) ? strtolower($reportIds['report_id']) : null;
+        $confirmed = $reportIds['confirmed_report_id'] ?? null;
+        if ($confirmed !== null && strtolower($confirmed) !== $reportId) {
+            DB::table('v2_traffic_report')->where('node_id', $node->id)
+                ->where('report_id', strtolower($confirmed))->whereNull('confirmed_at')
+                ->update(['confirmed_at' => time()]);
+        }
 
         ServerService::touchNode($node);
 
         $traffic = $request->input('traffic');
         if (is_array($traffic) && !empty($traffic)) {
-            ServerService::processTraffic($node, $traffic, $reportId === null ? null : strtolower($reportId));
+            ServerService::processTraffic($node, $traffic, $reportId);
         }
 
         $alive = $request->input('alive');

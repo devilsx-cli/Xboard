@@ -34,6 +34,8 @@ docker compose pull xboard &&
 
 安装向导可用 `127.0.0.1` 连接宿主机的 MySQL。站点反向代理到 `127.0.0.1:7001` 并开启 WebSocket 转发。记录安装向导生成的后台入口。反向代理示例见 [官方 aaPanel 配置](https://github.com/cedar2025/Xboard/blob/master/docs/en/installation/aapanel-docker.md#34-configure-reverse-proxy)。
 
+使用 CDN 时，让接收 CDN 请求的 Nginx 仅信任该 CDN 公布的出口网段，校验访客地址后将其放入 `X-Forwarded-For`。内置 Caddy 默认信任本地和私网代理。若 CDN 或公网反代直接连接 Caddy，可在 Compose 服务环境设置空格分隔的 `CADDY_TRUSTED_PROXIES`，并在 `.env` 的 `TRUSTED_PROXY_CIDRS` 加入 Laravel 需要识别的代理网段（逗号或空格分隔）。后台端口 `7001` 应只允许经反向代理访问。 [Cloudflare 访客 IP 配置](https://developers.cloudflare.com/support/troubleshooting/restoring-visitor-ips/restoring-original-visitor-ips/)
+
 ## 回滚
 
 把 Compose 中的镜像改回切换前的版本，在原目录执行日常更新命令。如需恢复数据库，先保留升级后的数据库副本，再使用切换前的备份。镜像发布进度见 [GitHub Actions](https://github.com/devilsx-cli/Xboard/actions)。

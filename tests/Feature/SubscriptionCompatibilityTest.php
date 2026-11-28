@@ -41,6 +41,18 @@ class SubscriptionCompatibilityTest extends TestCase
         ], $method->invoke($controller, $request));
     }
 
+    public function test_legacy_clashmeta_flag_selects_the_mihomo_generator(): void
+    {
+        $read = new ReflectionMethod(ClientController::class, 'getClientInfo');
+        $request = Request::create('/s/example?flag=clashmeta', server: [
+            'HTTP_USER_AGENT' => 'mihomo/1.19.34',
+        ]);
+        $client = $read->invoke(new ClientController(), $request);
+
+        $this->assertSame('clashmeta', $client['name']);
+        $this->assertSame(ClashMeta::class, app('protocols.manager')->matchProtocolClassName($client['name']));
+    }
+
     public function test_all_invalid_protocol_filters_do_not_select_every_server(): void
     {
         $controller = new ClientController();

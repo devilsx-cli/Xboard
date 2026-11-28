@@ -4,10 +4,18 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\Server;
+use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class ServerSave extends FormRequest
 {
+    // The panel may serve both cores. Each node applies its own kernel-specific checks.
+    private const CUSTOM_OUTBOUND_PROTOCOLS = [
+        'vmess', 'vless', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard',
+        'tuic', 'hysteria2', 'anytls', 'naive', 'mieru',
+    ];
+
     private const UTLS_RULES = [
         'utls.enabled' => 'nullable|boolean',
         'utls.fingerprint' => 'nullable|string',
@@ -132,7 +140,13 @@ class ServerSave extends FormRequest
             'rate_time_enable' => 'nullable|boolean',
             'rate_time_ranges' => 'nullable|array',
             'custom_outbounds' => 'nullable|array',
+            'custom_outbounds.*' => 'required|array',
+            'custom_outbounds.*.tag' => 'required|string|distinct:ignore_case',
+            'custom_outbounds.*.protocol' => ['required', 'string', Rule::in(self::CUSTOM_OUTBOUND_PROTOCOLS)],
+            'custom_outbounds.*.settings' => ['bail', 'required', 'array', $this->validateOutboundSettings(...)],
+            'custom_outbounds.*.proxy_tag' => 'nullable|string|different:custom_outbounds.*.tag',
             'custom_routes' => 'nullable|array',
+            'custom_routes.*' => 'required|array',
             'cert_config' => 'nullable|array',
             'rate_time_ranges.*.start' => 'required_with:rate_time_ranges|string|date_format:H:i',
             'rate_time_ranges.*.end' => 'required_with:rate_time_ranges|string|date_format:H:i',
@@ -140,6 +154,23 @@ class ServerSave extends FormRequest
             'protocol_settings' => 'array',
             'transfer_enable' => 'nullable|integer|min:0',
         ];
+    }
+
+    private function validateOutboundSettings(string $attribute, array $settings, Closure $fail): void
+    {
+        foreach (['tag', 'protocol', 'proxy_tag', 'proxyTag'] as $field) {
+            if (array_key_exists($field, $settings)) {
+                $fail("{$attribute}.{$field} 为保留字段。");
+            }
+        }
+
+        foreach (['server_port', 'serverPort'] as $field) {
+            if (array_key_exists($field, $settings) && filter_var($settings[$field], FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 1, 'max_range' => 65535],
+            ]) === false) {
+                $fail("{$attribute}.{$field} 必须是 1 到 65535 的整数。");
+            }
+        }
     }
 
     private function getProtocolRules(string $type): array

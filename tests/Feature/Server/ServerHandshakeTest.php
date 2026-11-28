@@ -172,6 +172,30 @@ class ServerHandshakeTest extends TestCase
         $this->assertDatabaseHas('v2_user', ['id' => $user->id, 'u' => 300, 'd' => 600]);
     }
 
+    public function test_pruning_removes_only_old_confirmed_batches(): void
+    {
+        $server = $this->makeServer();
+        $confirmed = 'cc6d80da-597b-47cc-b2e5-d512bd602afa';
+        $pending = '82b7f50b-3a6a-40c9-84d5-7f2e12f44cb7';
+        $table = \Illuminate\Support\Facades\DB::table('v2_traffic_report');
+        $table->insert([
+            ['node_id' => $server->id, 'report_id' => $confirmed, 'confirmed_at' => null],
+            ['node_id' => $server->id, 'report_id' => $pending, 'confirmed_at' => null],
+        ]);
+
+        $this->postJson('/api/v2/server/report', [
+            'token' => 'server-token', 'node_id' => $server->id, 'confirmed_report_id' => strtoupper($confirmed),
+        ])->assertOk();
+        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('v2_traffic_report')->where('report_id', $confirmed)->value('confirmed_at'));
+        $this->artisan('traffic:prune-reports')->assertExitCode(0);
+        $this->assertDatabaseCount('v2_traffic_report', 2);
+
+        $this->travel(31)->days();
+        $this->artisan('traffic:prune-reports')->assertExitCode(0);
+        $this->assertDatabaseMissing('v2_traffic_report', ['report_id' => $confirmed]);
+        $this->assertDatabaseHas('v2_traffic_report', ['report_id' => $pending, 'confirmed_at' => null]);
+    }
+
     private function makeServer(): Server
     {
         return Server::create([
