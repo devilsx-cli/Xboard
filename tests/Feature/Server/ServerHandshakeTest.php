@@ -48,7 +48,7 @@ class ServerHandshakeTest extends TestCase
         $response->assertStatus(422);
     }
 
-    public function test_clashmeta_subscription_matches_numeric_and_string_node_groups(): void
+    public function test_clashmeta_and_verge_subscriptions_match_numeric_and_string_node_groups(): void
     {
         $user = User::create([
             'email' => 'subscription-group@example.test',
@@ -59,10 +59,15 @@ class ServerHandshakeTest extends TestCase
             'transfer_enable' => 10000,
             'expired_at' => time() + 3600,
         ]);
-        foreach (['Numeric Group' => 1, 'Legacy String Group' => '1', 'Other Group' => 2] as $name => $groupId) {
+        foreach ([
+            'Numeric Group' => [1, Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
+            'Legacy String Group' => ['1', Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
+            'AnyTLS Group' => [1, Server::TYPE_ANYTLS, ['tls' => ['server_name' => 'example.test']]],
+            'Other Group' => [2, Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
+        ] as $name => [$groupId, $type, $settings]) {
             Server::create([
                 'name' => $name,
-                'type' => Server::TYPE_VLESS,
+                'type' => $type,
                 'host' => 'example.test',
                 'port' => 443,
                 'server_port' => 443,
@@ -70,18 +75,25 @@ class ServerHandshakeTest extends TestCase
                 'group_ids' => [$groupId],
                 'show' => true,
                 'enabled' => true,
-                'protocol_settings' => ['network' => 'tcp', 'tls' => 0],
+                'protocol_settings' => $settings,
             ]);
         }
 
-        $response = $this->get('/api/v1/client/subscribe?token=' . $user->token . '&flag=clashmeta', [
-            'User-Agent' => 'mihomo/1.19.34',
-        ])->assertOk();
+        $url = '/api/v1/client/subscribe?token=' . $user->token;
+        foreach ([
+            [$url . '&flag=clashmeta', 'mihomo/1.19.34'],
+            [$url, 'clash-verge/v2.5.2'],
+            ['/s/' . $user->token, 'clash-verge/v2.5.2'],
+            ['/s/' . $user->token, 'mihomo/1.19.34'],
+        ] as [$path, $userAgent]) {
+            $response = $this->get($path, ['User-Agent' => $userAgent])->assertOk();
 
-        $proxies = array_column(Yaml::parse($response->getContent())['proxies'], 'type', 'name');
-        $this->assertSame('vless', $proxies['Numeric Group'] ?? null);
-        $this->assertSame('vless', $proxies['Legacy String Group'] ?? null);
-        $this->assertArrayNotHasKey('Other Group', $proxies);
+            $proxies = array_column(Yaml::parse($response->getContent())['proxies'], 'type', 'name');
+            $this->assertSame('vless', $proxies['Numeric Group'] ?? null);
+            $this->assertSame('vless', $proxies['Legacy String Group'] ?? null);
+            $this->assertSame('anytls', $proxies['AnyTLS Group'] ?? null);
+            $this->assertArrayNotHasKey('Other Group', $proxies);
+        }
     }
 
     public function test_v2_report_works_without_node_type(): void

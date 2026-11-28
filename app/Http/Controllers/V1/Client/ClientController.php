@@ -150,6 +150,7 @@ class ClientController extends Controller
         $userAgent = strtolower($request->header('User-Agent', ''));
         $flag = strtolower($request->input('flag') ?? $userAgent);
         $flags = app('protocols.flags');
+        $vergeProduct = '(?<![a-z0-9_-])(?:clash[ -]?)?verge(?:[ -]rev)?';
 
         $clientName = null;
         $clientVersion = null;
@@ -162,6 +163,10 @@ class ClientController extends Controller
             }
         }
 
+        if ($clientName === null && preg_match('/' . $vergeProduct . '(?=$|[\/\s])/', $flag)) {
+            $clientName = 'verge';
+        }
+
         if ($clientName === null) {
             foreach (collect($flags)->sortByDesc(fn($name) => strlen($name)) as $name) {
                 if (str_contains($flag, $name)) {
@@ -172,7 +177,7 @@ class ClientController extends Controller
         }
 
         if ($clientName !== null) {
-            $product = preg_quote($clientName, '/');
+            $product = $clientName === 'verge' ? $vergeProduct : preg_quote($clientName, '/');
             if ($clientName === 'surge') {
                 $product .= '(?:\s+(?:macos|mac|ipados|ios))?';
             }

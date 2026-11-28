@@ -41,6 +41,23 @@ class SubscriptionCompatibilityTest extends TestCase
         ], $method->invoke($controller, $request));
     }
 
+    public function test_clash_verge_products_keep_the_verge_name_and_version(): void
+    {
+        $read = new ReflectionMethod(ClientController::class, 'getClientInfo');
+        foreach ([
+            ['clash-verge/v2.5.2', '', 'verge', '2.5.2'],
+            ['Clash Verge Rev/2.5.2', '', 'verge', '2.5.2'],
+            ['clash-verge-rev/v2.5.2', '?flag=clash-verge-rev', 'verge', '2.5.2'],
+            ['clash-verge/v2.5.2 mihomo/1.19.34', '', 'mihomo', '1.19.34'],
+            ['clash-verge/v2.5.2', '?flag=clash', 'clash', null],
+        ] as [$agent, $query, $name, $version]) {
+            $request = Request::create('/s/example' . $query, server: ['HTTP_USER_AGENT' => $agent]);
+            $info = $read->invoke(new ClientController(), $request);
+            $this->assertSame($name, $info['name']);
+            $this->assertSame($version, $info['version']);
+        }
+    }
+
     public function test_legacy_clashmeta_flag_selects_the_mihomo_generator(): void
     {
         $read = new ReflectionMethod(ClientController::class, 'getClientInfo');
