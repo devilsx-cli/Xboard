@@ -76,6 +76,22 @@ abstract class AbstractProtocol
         return $this->flags;
     }
 
+    protected static function normalizeAlpn(mixed $value): array
+    {
+        $values = is_string($value) ? explode(',', $value) : $value;
+        if (!is_array($values)) {
+            return [];
+        }
+
+        $protocols = [];
+        foreach ($values as $protocol) {
+            if (is_string($protocol) && preg_match('~^[a-zA-Z0-9._/+\-]+$~D', trim($protocol))) {
+                $protocols[] = trim($protocol);
+            }
+        }
+        return array_values(array_unique($protocols));
+    }
+
     /**
      * 处理请求
      *

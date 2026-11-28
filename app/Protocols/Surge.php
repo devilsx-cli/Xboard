@@ -16,6 +16,7 @@ class Surge extends AbstractProtocol
     public $allowedProtocols = [
         Server::TYPE_SHADOWSOCKS,
         Server::TYPE_VMESS,
+        Server::TYPE_VLESS,
         Server::TYPE_TROJAN,
         Server::TYPE_HYSTERIA,
         Server::TYPE_ANYTLS,
@@ -28,6 +29,15 @@ class Surge extends AbstractProtocol
 
     protected function isCompatible($server)
     {
+        if ($server['type'] === Server::TYPE_VLESS) {
+            return $this->supportsVless();
+        }
+
+        if ($server['type'] === Server::TYPE_ANYTLS && $this->platform() !== null
+            && filled($this->clientVersion) && str_contains($this->clientVersion, '.')) {
+            return $this->supportsRelease('5.17.0', '6.4.3');
+        }
+
         if ($server['type'] === Server::TYPE_HYSTERIA && (int) data_get($server, 'protocol_settings.version') === 2
             && filled($this->clientVersion) && str_contains($this->clientVersion, '.')) {
             // Some Surge clients identify by release version instead of build number.
@@ -36,6 +46,41 @@ class Surge extends AbstractProtocol
         }
 
         return parent::isCompatible($server);
+    }
+
+    private function supportsVless(): bool
+    {
+        if ($this->clientVersion !== null && ctype_digit($this->clientVersion)) {
+            // The first Mac release with VLESS is 6.12.0 (build 12860).
+            return $this->platform() !== 'ios' && (int) $this->clientVersion >= 12860;
+        }
+
+        return $this->supportsRelease('6.0.0', '6.12.0');
+    }
+
+    private function supportsRelease(string $ios, string $mac): bool
+    {
+        if (blank($this->clientVersion) || !str_contains($this->clientVersion, '.')) {
+            return false;
+        }
+        $version = implode('.', array_pad(explode('.', $this->clientVersion), 3, '0'));
+        return match ($this->platform()) {
+            'mac' => version_compare($version, $mac, '>='),
+            'ios' => version_compare($version, $ios, '>='),
+            default => version_compare($version, $ios, '>=') && version_compare($version, $mac, '>='),
+        };
+    }
+
+    private function platform(): ?string
+    {
+        $agent = $this->userAgent ?? '';
+        if (preg_match('/\b(mac|macos|macintosh)\b/i', $agent)) {
+            return 'mac';
+        }
+        if (preg_match('/\b(ios|ipados|iphone|ipad|ipod)\b/i', $agent)) {
+            return 'ios';
+        }
+        return null;
     }
 
     public function handle()
@@ -67,6 +112,13 @@ class Surge extends AbstractProtocol
                 $proxies .= self::buildVmess($item['password'], $item);
                 $proxyGroup .= $item['name'] . ', ';
             }
+            if ($item['type'] === Server::TYPE_VLESS && $this->supportsVless()) {
+                $proxy = self::buildVless($item['password'], $item);
+                if ($proxy !== '') {
+                    $proxies .= $proxy;
+                    $proxyGroup .= $item['name'] . ', ';
+                }
+            }
             if ($item['type'] === Server::TYPE_TROJAN) {
                 $proxies .= self::buildTrojan($item['password'], $item);
                 $proxyGroup .= $item['name'] . ', ';
@@ -79,7 +131,12 @@ class Surge extends AbstractProtocol
                 }
             }
             if ($item['type'] === Server::TYPE_ANYTLS) {
-                $proxies .= self::buildAnyTLS($item['password'], $item);
+                $proxy = self::buildAnyTLS($item['password'], $item);
+                if ($this->supportsRelease('5.20.0', '6.7.0')
+                    && ($alpn = self::normalizeAlpn(data_get($item, 'protocol_settings.alpn')))) {
+                    $proxy = rtrim($proxy, "\r\n") . ',alpn="' . implode(',', $alpn) . "\"\r\n";
+                }
+                $proxies .= $proxy;
                 $proxyGroup .= $item['name'] . ', ';
             }
             if ($item['type'] === Server::TYPE_SOCKS) {
@@ -191,6 +248,111 @@ class Surge extends AbstractProtocol
         $uri = implode(',', $config);
         $uri .= "\r\n";
         return $uri;
+    }
+
+    public static function buildVless(string $uuid, array $server): string
+    {
+        $settings = data_get($server, 'protocol_settings', []);
+        $network = data_get($settings, 'network') ?: 'tcp';
+        $tls = (int) data_get($settings, 'tls', 0);
+        $flow = data_get($settings, 'flow') ?: '';
+        $flow = $flow === 'none' ? '' : $flow;
+
+        if (!in_array($network, ['tcp', 'ws', 'httpupgrade', 'grpc', 'xhttp'], true)
+            || !in_array($tls, [0, 1, 2], true)
+            || ($tls === 2 && in_array($network, ['ws', 'httpupgrade'], true))
+            || ($tls === 0 && $network === 'grpc')
+            || ($flow !== '' && ($network !== 'tcp' || $tls === 0
+                || !in_array($flow, ['xtls-rprx-vision', 'xtls-rprx-vision-udp443'], true)))
+            || ($network === 'tcp' && (data_get($settings, 'network_settings.header.type') ?: 'none') !== 'none')
+            || data_get($settings, 'encryption.enabled')
+            || data_get($settings, 'tls_settings.ech.enabled')) {
+            return '';
+        }
+
+        $host = $server['host'];
+        $port = filter_var($server['port'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+        if (!$port || !self::validPolicyValue($host) || !self::validPolicyValue($uuid)
+            || preg_match('/[\r\n]/', $server['name'])) {
+            return '';
+        }
+        $options = ["{$server['name']} = vless", $host, $port, "username={$uuid}"];
+        $params = [];
+        if ($flow !== '') {
+            $params['flow'] = $flow;
+        }
+
+        if ($tls === 1) {
+            $options[] = 'tls=true';
+            $params['sni'] = data_get($settings, 'tls_settings.server_name');
+            if (data_get($settings, 'tls_settings.allow_insecure')) {
+                $options[] = 'skip-cert-verify=true';
+            }
+        } elseif ($tls === 2) {
+            $params['sni'] = data_get($settings, 'reality_settings.server_name');
+            $params['reality-public-key'] = data_get($settings, 'reality_settings.public_key');
+            $params['reality-short-id'] = data_get($settings, 'reality_settings.short_id') ?? '';
+            $key = $params['reality-public-key'];
+            $shortId = $params['reality-short-id'];
+            $decoded = is_string($key) ? base64_decode(strtr($key, '-_', '+/'), true) : false;
+            if (!self::validPolicyValue($params['sni']) || $decoded === false || strlen($decoded) !== 32
+                || !is_string($shortId) || !preg_match('/^(?:[0-9a-fA-F]{2}){0,8}$/D', $shortId)) {
+                return '';
+            }
+        }
+
+        $transport = data_get($settings, 'network_settings', []);
+        switch ($network) {
+            case 'ws':
+            case 'httpupgrade':
+                $options[] = 'ws=true';
+                if ($network === 'httpupgrade') {
+                    $options[] = 'ws-http-upgrade=true';
+                }
+                $params['ws-path'] = data_get($transport, 'path');
+                $wsHost = data_get($transport, 'headers.Host') ?: data_get($transport, 'host');
+                if ($wsHost) {
+                    if (!self::validPolicyValue($wsHost) || str_contains($wsHost, '|')) {
+                        return '';
+                    }
+                    $params['ws-headers'] = 'Host:' . $wsHost;
+                }
+                break;
+            case 'grpc':
+                $options[] = 'grpc=true';
+                $params['grpc-service-name'] = data_get($transport, 'serviceName');
+                $params['grpc-authority'] = data_get($transport, 'authority');
+                if (data_get($transport, 'multiMode')) {
+                    $params['grpc-mode'] = 'multi';
+                }
+                break;
+            case 'xhttp':
+                $mode = data_get($transport, 'mode');
+                if (data_get($transport, 'extra') || data_get($transport, 'downloadSettings')
+                    || ($mode && !in_array($mode, ['auto', 'packet-up', 'stream-up', 'stream-one'], true))) {
+                    return '';
+                }
+                $options[] = 'xhttp=true';
+                $params['xhttp-path'] = data_get($transport, 'path');
+                $params['xhttp-host'] = data_get($transport, 'host');
+                $params['xhttp-mode'] = $mode;
+                break;
+        }
+        foreach ($params as $name => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            if (!self::validPolicyValue($value)) {
+                return '';
+            }
+            $options[] = "{$name}={$value}";
+        }
+        return implode(',', $options) . "\r\n";
+    }
+
+    private static function validPolicyValue(mixed $value): bool
+    {
+        return is_string($value) && trim($value) !== '' && !preg_match('/[,"\x00-\x1f]/', $value);
     }
 
     public static function buildTrojan($password, $server)

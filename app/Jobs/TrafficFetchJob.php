@@ -39,6 +39,9 @@ class TrafficFetchJob implements ShouldQueue
     public function applyTraffic(): void
     {
         foreach ($this->data as $uid => $v) {
+            if (!is_int($uid) || $uid <= 0) {
+                continue;
+            }
             User::where('id', $uid)
                 ->incrementEach(
                     [

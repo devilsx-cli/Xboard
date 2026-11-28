@@ -75,6 +75,9 @@ class Shadowrocket extends AbstractProtocol
     public static function buildShadowsocks($password, $server)
     {
         $protocol_settings = $server['protocol_settings'];
+        if (str_starts_with(data_get($protocol_settings, 'cipher', ''), '2022-blake3-')) {
+            return General::buildShadowsocks($password, $server);
+        }
         $name = rawurlencode($server['name']);
         $password = data_get($server, 'password', $password);
         $str = str_replace(

@@ -58,15 +58,14 @@ class General extends AbstractProtocol
         $protocol_settings = $server['protocol_settings'];
         $name = rawurlencode($server['name']);
         $password = data_get($server, 'password', $password);
-        $str = str_replace(
-            ['+', '/', '='],
-            ['-', '_', ''],
-            base64_encode(data_get($protocol_settings, 'cipher') . ":{$password}")
-        );
+        $cipher = data_get($protocol_settings, 'cipher', '');
+        $userinfo = str_starts_with($cipher, '2022-blake3-')
+            ? rawurlencode($cipher) . ':' . rawurlencode($password)
+            : rtrim(strtr(base64_encode($cipher . ':' . $password), '+/', '-_'), '=');
         $addr = Helper::wrapIPv6($server['host']);
         $plugin = data_get($protocol_settings, 'plugin');
         $plugin_opts = data_get($protocol_settings, 'plugin_opts');
-        $url = "ss://{$str}@{$addr}:{$server['port']}";
+        $url = "ss://{$userinfo}@{$addr}:{$server['port']}";
         if ($plugin && $plugin_opts) {
             $url .= '/?' . 'plugin=' . rawurlencode($plugin . ';' . $plugin_opts);
         }

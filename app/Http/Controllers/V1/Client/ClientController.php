@@ -172,7 +172,11 @@ class ClientController extends Controller
         }
 
         if ($clientName !== null) {
-            $versionPattern = '/' . preg_quote($clientName, '/') . '[\/\s]+v?(\d+(?:\.\d+){0,2})/';
+            $product = preg_quote($clientName, '/');
+            if ($clientName === 'surge') {
+                $product .= '(?:\s+(?:macos|mac|ipados|ios))?';
+            }
+            $versionPattern = '/' . $product . '[\/\s]+v?(\d+(?:\.\d+){0,2})/';
             if (preg_match($versionPattern, $flag, $matches) || preg_match($versionPattern, $userAgent, $matches)) {
                 $clientVersion = $matches[1];
             }

@@ -4,6 +4,7 @@
 namespace App\Jobs;
 
 use App\Models\StatUser;
+use App\Models\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -51,13 +52,17 @@ class StatUserJob implements ShouldQueue
     {
         $reportedAt = $this->reportedAt ?? time();
         $recordAt = strtotime(date($this->recordType === 'm' ? 'Y-m-01' : 'Y-m-d', $reportedAt));
-        $data = $this->data;
+        $data = array_filter($this->data, fn ($uid) => is_int($uid) && $uid > 0, ARRAY_FILTER_USE_KEY);
         ksort($data);
 
         DB::transaction(function () use ($data, $recordAt) {
-            foreach ($data as $uid => $traffic) {
+            // Keep the account row locked across the statistic write. User deletion
+            // takes the same lock before deleting the account's statistics.
+            $userIds = User::query()->whereIntegerInRaw('id', array_keys($data))
+                ->orderBy('id')->lockForUpdate()->pluck('id');
+            foreach ($userIds as $uid) {
                 try {
-                    $this->processUserStat($uid, $traffic, $recordAt);
+                    $this->processUserStat($uid, $data[$uid], $recordAt);
                 } catch (\Exception $e) {
                     Log::error('StatUserJob failed for user ' . $uid . ': ' . $e->getMessage());
                     throw $e;

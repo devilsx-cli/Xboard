@@ -152,7 +152,8 @@ class SingBox extends AbstractProtocol
             }
             if (
                 $item['type'] === Server::TYPE_VLESS
-                && in_array(data_get($protocol_settings, 'network'), ['tcp', 'ws', 'grpc', 'http', 'quic', 'httpupgrade'])
+                && in_array(data_get($protocol_settings, 'network') ?: 'tcp', ['tcp', 'ws', 'grpc', 'http', 'quic', 'httpupgrade'], true)
+                && !data_get($protocol_settings, 'encryption.enabled')
             ) {
                 $vlessConfig = $this->buildVless($this->user['uuid'], $item);
                 $proxies[] = $vlessConfig;
@@ -166,7 +167,7 @@ class SingBox extends AbstractProtocol
                 $proxies[] = $tuicConfig;
             }
             if ($item['type'] === Server::TYPE_ANYTLS) {
-                $anytlsConfig = $this->buildAnyTLS($this->user['uuid'], $item);
+                $anytlsConfig = $this->buildAnyTLS($item['password'] ?? $this->user['uuid'], $item);
                 $proxies[] = $anytlsConfig;
             }
             if ($item['type'] === Server::TYPE_SOCKS) {
@@ -590,7 +591,8 @@ class SingBox extends AbstractProtocol
             "uuid" => $password,
             "packet_encoding" => "xudp",
         ];
-        if ($flow = data_get($protocol_settings, 'flow')) {
+        $flow = data_get($protocol_settings, 'flow');
+        if ($flow && $flow !== 'none') {
             $array['flow'] = $flow;
         }
 
@@ -614,6 +616,7 @@ class SingBox extends AbstractProtocol
                     break;
                 case 2:
                     $tlsConfig['server_name'] = data_get($protocol_settings, 'reality_settings.server_name');
+                    $tlsConfig['utls'] ??= ['enabled' => true, 'fingerprint' => 'chrome'];
                     $tlsConfig['reality'] = [
                         'enabled' => true,
                         'public_key' => data_get($protocol_settings, 'reality_settings.public_key'),
@@ -777,9 +780,11 @@ class SingBox extends AbstractProtocol
             'tls' => [
                 'enabled' => true,
                 'insecure' => (bool) data_get($protocol_settings, 'tls.allow_insecure', false),
-                'alpn' => data_get($protocol_settings, 'alpn', ['h3']),
             ]
         ];
+        if ($alpn = self::normalizeAlpn(data_get($protocol_settings, 'alpn'))) {
+            $array['tls']['alpn'] = $alpn;
+        }
 
         if ($serverName = data_get($protocol_settings, 'tls.server_name')) {
             $array['tls']['server_name'] = $serverName;

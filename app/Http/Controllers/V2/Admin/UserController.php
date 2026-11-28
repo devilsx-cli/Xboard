@@ -743,6 +743,7 @@ class UserController extends Controller
 
         try {
             DB::beginTransaction();
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
             $user->orders()->delete();
             $user->codes()->delete();
             $user->stat()->delete();

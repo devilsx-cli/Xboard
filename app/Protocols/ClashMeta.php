@@ -10,7 +10,7 @@ use App\Support\AbstractProtocol;
 
 class ClashMeta extends AbstractProtocol
 {
-    public $flags = ['meta', 'verge', 'flclash', 'nekobox', 'clashmetaforandroid'];
+    public $flags = ['meta', 'mihomo', 'verge', 'flclash', 'nekobox', 'clashmetaforandroid'];
     const CUSTOM_TEMPLATE_FILE = 'resources/rules/custom.clashmeta.yaml';
     const CUSTOM_CLASH_TEMPLATE_FILE = 'resources/rules/custom.clash.yaml';
     const DEFAULT_TEMPLATE_FILE = 'resources/rules/default.clash.yaml';
@@ -413,13 +413,16 @@ class ClashMeta extends AbstractProtocol
             'alterId' => 0,
             'cipher' => 'auto',
             'udp' => true,
-            'flow' => data_get($protocol_settings, 'flow'),
             'encryption' => match (data_get($protocol_settings, 'encryption.enabled')) {
                 true => data_get($protocol_settings, 'encryption.encryption', 'none'),
                 default => 'none'
             },
             'tls' => false
         ];
+        $flow = data_get($protocol_settings, 'flow');
+        if ($flow && $flow !== 'none') {
+            $array['flow'] = $flow;
+        }
 
         switch (data_get($protocol_settings, 'tls')) {
             case 1:
@@ -676,6 +679,9 @@ class ClashMeta extends AbstractProtocol
 
         if ($serverName = data_get($protocol_settings, 'tls.server_name')) {
             $array['sni'] = $serverName;
+        }
+        if ($alpn = self::normalizeAlpn(data_get($protocol_settings, 'alpn'))) {
+            $array['alpn'] = $alpn;
         }
         if ($allowInsecure = data_get($protocol_settings, 'tls.allow_insecure')) {
             $array['skip-cert-verify'] = (bool) $allowInsecure;

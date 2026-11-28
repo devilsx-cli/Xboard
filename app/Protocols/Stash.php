@@ -315,6 +315,7 @@ class Stash extends AbstractProtocol
                 $array['skip-cert-verify'] = data_get($protocol_settings, 'tls_settings.allow_insecure');
                 if ($serverName = data_get($protocol_settings, 'tls_settings.server_name')) {
                     $array['servername'] = $serverName;
+                    $array['sni'] = $serverName;
                 }
                 break;
             case 2:
@@ -324,12 +325,16 @@ class Stash extends AbstractProtocol
                     $array['servername'] = $serverName;
                     $array['sni'] = $serverName;
                 }
-                $array['flow'] = data_get($protocol_settings, 'flow');
                 $array['reality-opts'] = [
                     'public-key' => data_get($protocol_settings, 'reality_settings.public_key'),
                     'short-id' => data_get($protocol_settings, 'reality_settings.short_id')
                 ];
                 break;
+        }
+
+        $flow = data_get($protocol_settings, 'flow');
+        if (!empty($array['tls']) && $flow && $flow !== 'none') {
+            $array['flow'] = $flow;
         }
 
         switch (data_get($protocol_settings, 'network')) {
