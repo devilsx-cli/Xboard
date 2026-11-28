@@ -39,7 +39,7 @@ class NodeSyncService
      */
     public static function notifyUsersUpdatedByGroup(int $groupId): void
     {
-        $servers = Server::whereJsonContains('group_ids', (string) $groupId)
+        $servers = Server::forGroup($groupId)
             ->get();
 
         foreach ($servers as $server) {
@@ -69,7 +69,7 @@ class NodeSyncService
 
             foreach ($groups as $groupId => $users) {
                 $delta = $users->map(fn ($user) => ['id' => $user->id])->values()->all();
-                $serverIds = Server::whereJsonContains('group_ids', (string) $groupId)->pluck('id');
+                $serverIds = Server::forGroup($groupId)->pluck('id');
                 foreach ($serverIds as $serverId) {
                     if (self::isNodeOnline($serverId)) {
                         self::push($serverId, 'sync.user.delta', ['action' => 'remove', 'users' => $delta]);
@@ -89,7 +89,7 @@ class NodeSyncService
         if (!$user->group_id)
             return;
 
-        $servers = Server::whereJsonContains('group_ids', (string) $user->group_id)->get();
+        $servers = Server::forGroup($user->group_id)->get();
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
@@ -120,7 +120,7 @@ class NodeSyncService
      */
     public static function notifyUserRemovedFromGroup(int $userId, int $groupId): void
     {
-        $servers = Server::whereJsonContains('group_ids', (string) $groupId)
+        $servers = Server::forGroup($groupId)
             ->get();
 
         foreach ($servers as $server) {

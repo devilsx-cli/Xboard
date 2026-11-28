@@ -10,6 +10,7 @@ use App\Utils\Helper;
 use App\WebSocket\NodeWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Request as UpgradeRequest;
@@ -45,6 +46,42 @@ class ServerHandshakeTest extends TestCase
         ]);
 
         $response->assertStatus(422);
+    }
+
+    public function test_clashmeta_subscription_matches_numeric_and_string_node_groups(): void
+    {
+        $user = User::create([
+            'email' => 'subscription-group@example.test',
+            'password' => bcrypt('fixture'),
+            'uuid' => 'a4ea610a-6cf7-4170-bb90-5912cce09df5',
+            'token' => str_repeat('c', 32),
+            'group_id' => 1,
+            'transfer_enable' => 10000,
+            'expired_at' => time() + 3600,
+        ]);
+        foreach (['Numeric Group' => 1, 'Legacy String Group' => '1', 'Other Group' => 2] as $name => $groupId) {
+            Server::create([
+                'name' => $name,
+                'type' => Server::TYPE_VLESS,
+                'host' => 'example.test',
+                'port' => 443,
+                'server_port' => 443,
+                'rate' => 1,
+                'group_ids' => [$groupId],
+                'show' => true,
+                'enabled' => true,
+                'protocol_settings' => ['network' => 'tcp', 'tls' => 0],
+            ]);
+        }
+
+        $response = $this->get('/api/v1/client/subscribe?token=' . $user->token . '&flag=clashmeta', [
+            'User-Agent' => 'mihomo/1.19.34',
+        ])->assertOk();
+
+        $proxies = array_column(Yaml::parse($response->getContent())['proxies'], 'type', 'name');
+        $this->assertSame('vless', $proxies['Numeric Group'] ?? null);
+        $this->assertSame('vless', $proxies['Legacy String Group'] ?? null);
+        $this->assertArrayNotHasKey('Other Group', $proxies);
     }
 
     public function test_v2_report_works_without_node_type(): void

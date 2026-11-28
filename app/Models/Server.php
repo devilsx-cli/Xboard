@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -440,6 +441,13 @@ class Server extends Model
     public function groups()
     {
         return ServerGroup::whereIn('id', $this->group_ids ?? [])->get();
+    }
+
+    public function scopeForGroup(Builder $query, int $groupId): Builder
+    {
+        return $query->where(fn (Builder $groups) => $groups
+            ->whereJsonContains('group_ids', (string) $groupId)
+            ->orWhereJsonContains('group_ids', $groupId));
     }
 
     public function routes()
