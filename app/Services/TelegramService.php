@@ -112,7 +112,7 @@ class TelegramService
         return $this->request('deleteMyCommands');
     }
 
-    public function sendMessageWithAdmin(string $message, bool $isStaff = false): void
+    public function sendMessageWithAdmin(string $message, bool $isStaff = false, string $parseMode = 'markdown'): void
     {
         $query = User::where('telegram_id', '!=', null);
         $query->where(
@@ -121,14 +121,17 @@ class TelegramService
         );
         $users = $query->get();
         foreach ($users as $user) {
-            SendTelegramJob::dispatch($user->telegram_id, $message);
+            SendTelegramJob::dispatch($user->telegram_id, $message, $parseMode);
         }
     }
 
     protected function request(string $method, array $params = []): object
     {
         try {
-            $response = $this->http->get($this->apiUrl . $method, $params);
+            $url = $this->apiUrl . $method;
+            $response = $method === 'sendMessage'
+                ? $this->http->post($url, $params)
+                : $this->http->get($url, $params);
 
             if (!$response->successful()) {
                 throw new ApiException("HTTP 请求失败: {$response->status()}");

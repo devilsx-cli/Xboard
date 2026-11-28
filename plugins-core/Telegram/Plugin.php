@@ -73,8 +73,9 @@ class Plugin extends AbstractPlugin
 
     $message = $ticket->messages()->latest()->first();
     $user = User::find($ticket->user_id);
-    if (!$user)
+    if (!$message || !$user) {
       return;
+    }
     $user->load('plan');
     $transfer_enable = $this->transferToGBString($user->transfer_enable);
     $remaining_traffic = $this->transferToGBString($user->transfer_enable - $user->u - $user->d);
@@ -88,26 +89,35 @@ class Plugin extends AbstractPlugin
     $region = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
       ? (new \Ip2Region())->simple($ip)
       : (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? 'IPv6（归属地未知）' : '未知');
-    $TGmessage = "📮 *工单提醒* #{$ticket->id}\n";
+    $TGmessage = "📮 <b>工单提醒</b> #{$ticket->id}\n";
     $TGmessage .= "━━━━━━━━━━━━━━━━━━━━\n";
-    $TGmessage .= "📧 邮箱: `{$user->email}`\n";
-    $TGmessage .= "📍 位置: `{$region}`\n";
+    $TGmessage .= "📧 邮箱: <code>" . e($user->email) . "</code>\n";
+    $TGmessage .= "📍 位置: <code>" . e($region) . "</code>\n";
 
     if ($plan) {
-      $TGmessage .= "📦 套餐: `" . Helper::escapeMarkdown($plan->name) . "`\n";
-      $TGmessage .= "📊 流量: `{$remaining_traffic}G / {$transfer_enable}G` (剩余/总计)\n";
-      $TGmessage .= "⬆️⬇️ 已用: `{$u}G / {$d}G`\n";
-      $TGmessage .= "⏰ 到期: `{$expired_at}`\n";
+      $TGmessage .= "📦 套餐: <code>" . e($plan->name) . "</code>\n";
+      $TGmessage .= "📊 流量: <code>{$remaining_traffic}G / {$transfer_enable}G</code> (剩余/总计)\n";
+      $TGmessage .= "⬆️⬇️ 已用: <code>{$u}G / {$d}G</code>\n";
+      $TGmessage .= "⏰ 到期: <code>{$expired_at}</code>\n";
     } else {
-      $TGmessage .= "📦 套餐: `未订购任何套餐`\n";
+      $TGmessage .= "📦 套餐: <code>未订购任何套餐</code>\n";
     }
 
-    $TGmessage .= "💰 余额: `{$money}元`\n";
-    $TGmessage .= "💸 佣金: `{$affmoney}元`\n";
+    $TGmessage .= "💰 余额: <code>{$money}元</code>\n";
+    $TGmessage .= "💸 佣金: <code>{$affmoney}元</code>\n";
     $TGmessage .= "━━━━━━━━━━━━━━━━━━━━\n";
-    $TGmessage .= "📝 *主题*: `" . Helper::escapeMarkdown($ticket->subject) . "`\n";
-    $TGmessage .= "💬 *内容*: `" . Helper::escapeMarkdown($message->message) . "`";
-    $this->telegramService->sendMessageWithAdmin($TGmessage, true);
+    $TGmessage .= "📝 <b>主题</b>: <code>" . e($ticket->subject) . "</code>\n";
+    $TGmessage .= "💬 <b>内容</b>: ";
+
+    // Telegram counts the visible text after parsing formatting and HTML entities.
+    $header = html_entity_decode(strip_tags($TGmessage), ENT_QUOTES, 'UTF-8');
+    $remaining = 4096 - mb_strlen($header, 'UTF-8');
+    $body = (string) $message->message;
+    if (mb_strlen($body, 'UTF-8') > $remaining) {
+      $body = mb_substr($body, 0, $remaining - 1, 'UTF-8') . '…';
+    }
+    $TGmessage .= '<code>' . e($body) . '</code>';
+    $this->telegramService->sendMessageWithAdmin($TGmessage, true, 'HTML');
   }
 
   protected function registerDefaultCommands(): void
