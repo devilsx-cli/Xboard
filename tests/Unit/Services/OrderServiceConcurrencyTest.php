@@ -342,6 +342,36 @@ class OrderServiceConcurrencyTest extends TestCase
         $this->assertSame(300, (int) DB::table('v2_commission_log')->where('user_id', $buyer->id)->sum('get_amount'));
     }
 
+    public function test_three_day_confirmation_clips_a_twenty_yuan_commission_to_five(): void
+    {
+        admin_setting(['commission_auto_check_enable' => 1, 'commission_order_cap' => 0,
+            'commission_buyer_cap' => 100, 'commission_distribution_enable' => 0, 'withdraw_close_enable' => 0]);
+        $inviter = $this->makeUser(['email' => 'inviter@example.test']);
+        $buyer = $this->makeUser(['invite_user_id' => $inviter->id]);
+        $plan = $this->makePlan();
+        $completed = ['status' => Order::STATUS_COMPLETED, 'invite_user_id' => $inviter->id];
+        $this->makeOrder($buyer, $plan, $completed + ['commission_status' => 1, 'commission_balance' => 9500]);
+        $order = $this->makeOrder($buyer, $plan, $completed + ['commission_status' => 0, 'commission_balance' => 2000,
+            'updated_at' => now()->subDays(2)->timestamp]);
+        $this->artisan('check:commission')->assertSuccessful();
+        $this->assertSame(0, $order->fresh()->commission_status);
+        Sanctum::actingAs($inviter);
+        $this->getJson('/api/v1/user/invite/fetch')->assertOk()->assertJsonPath('data.stat.2', 2000)
+            ->assertJsonPath('data.stat.1', 9500);
+
+        DB::table('v2_order')->where('id', $order->id)->update(['updated_at' => now()->subDays(3)->subMinute()->timestamp]);
+        $this->artisan('check:commission')->assertSuccessful();
+        $this->artisan('check:commission')->assertSuccessful();
+        $order->refresh();
+        $this->assertSame(2000, $order->commission_balance);
+        $this->assertSame(500, $order->actual_commission_balance);
+        $this->assertSame(10000, $inviter->fresh()->commission_balance);
+        $this->getJson('/api/v1/user/invite/details')->assertOk()
+            ->assertJsonFragment(['trade_no' => $order->trade_no, 'get_amount' => 500]);
+        $this->getJson('/api/v1/user/invite/fetch')->assertOk()->assertJsonPath('data.stat.2', 0)
+            ->assertJsonPath('data.stat.1', 10000);
+    }
+
     public function test_receipts_for_orders_from_before_the_migration(): void
     {
         $buyer = $this->makeUser(['balance' => 300]);
