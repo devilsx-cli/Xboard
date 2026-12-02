@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Server;
 
+use App\Jobs\ReportTrafficJob;
 use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\User;
@@ -10,6 +11,7 @@ use App\Utils\Helper;
 use App\WebSocket\NodeWorker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 use Workerman\Connection\TcpConnection;
@@ -264,6 +266,36 @@ class ServerHandshakeTest extends TestCase
         $this->postJson('/api/v2/server/report', $payload)->assertOk();
         $this->assertDatabaseCount('v2_traffic_report', 2);
         $this->assertDatabaseHas('v2_user', ['id' => $user->id, 'u' => 300, 'd' => 600]);
+    }
+
+    public function test_horizon_worker_consumes_retried_redis_reports_once(): void
+    {
+        $server = $this->makeServer();
+        $user = User::create([
+            'email' => 'worker@example.test',
+            'password' => 'unused',
+            'uuid' => Helper::guid(true),
+            'token' => Helper::guid(),
+        ]);
+        $reportId = Helper::guid(true);
+        $queue = 'test-traffic-' . $reportId;
+        $redis = Queue::connection('redis');
+        $job = new ReportTrafficJob($server->id, $reportId, $server->toArray(), [$user->id => [100, 200]], $server->type, time());
+
+        try {
+            $redis->pushOn($queue, $job);
+            $redis->pushOn($queue, $job);
+            for ($i = 0; $i < 2; $i++) {
+                $this->artisan('horizon:work', ['connection' => 'redis', '--queue' => $queue, '--once' => true, '--sleep' => 0])
+                    ->assertExitCode(0);
+            }
+            $this->assertSame(0, $redis->size($queue));
+            $this->assertDatabaseCount('v2_traffic_report', 1);
+            $this->assertDatabaseHas('v2_user', ['id' => $user->id, 'u' => 100, 'd' => 200]);
+            $this->assertDatabaseHas('v2_stat_server', ['server_id' => $server->id, 'u' => 100, 'd' => 200]);
+        } finally {
+            $redis->clear($queue);
+        }
     }
 
     public function test_pruning_removes_only_old_confirmed_batches(): void
