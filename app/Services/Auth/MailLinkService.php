@@ -83,7 +83,7 @@ class MailLinkService
     public function handleTokenLogin(string $token): ?int
     {
         $key = CacheKey::get('TEMP_TOKEN', $token);
-        $userId = Cache::get($key);
+        $userId = Cache::lock($key . ':consume', 10)->get(fn () => Cache::pull($key));
 
         if (!$userId) {
             return null;
@@ -94,8 +94,6 @@ class MailLinkService
         if (!$user || $user->banned) {
             return null;
         }
-
-        Cache::forget($key);
 
         return $userId;
     }

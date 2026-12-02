@@ -46,6 +46,7 @@ class Order extends Model
     protected $table = 'v2_order';
     protected $dateFormat = 'U';
     protected $guarded = ['id'];
+    protected $hidden = ['cancelled_at', 'cancel_source', 'cancel_plan_id', 'cancel_expired_at'];
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',

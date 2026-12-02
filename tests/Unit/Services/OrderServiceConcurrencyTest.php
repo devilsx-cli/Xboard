@@ -10,6 +10,8 @@ use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\GiftCardService;
+use App\Services\GatewayReceiptService;
+use App\Jobs\OrderHandleJob;
 use App\Services\OrderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -210,6 +212,175 @@ class OrderServiceConcurrencyTest extends TestCase
                 $this->assertSame($expected, $result['paid_amount']);
             }
         }
+    }
+
+    public function test_signed_epay_callback_restores_a_cancelled_order_through_the_guest_route(): void
+    {
+        $plugins = app(\App\Services\Plugin\PluginManager::class);
+        if (!\App\Models\Plugin::where('code', 'epay')->exists()) {
+            $plugins->install('epay');
+        }
+        $plugins->enable('epay');
+        $channel = \App\Models\Payment::create(['name' => 'Test EPay', 'payment' => 'EPay', 'enable' => 1,
+            'uuid' => \App\Utils\Helper::guid(), 'config' => ['pid' => 'test', 'key' => 'fixture-key']]);
+        $buyer = $this->makeUser();
+        $order = $this->makeOrder($buyer, $this->makePlan(), ['payment_id' => $channel->id, 'total_amount' => 900]);
+        $this->assertTrue((new OrderService($order))->cancel());
+        $data = ['out_trade_no' => $order->trade_no, 'trade_no' => 'epay-local-123', 'money' => '9.00',
+            'trade_status' => 'TRADE_SUCCESS', 'pid' => 'test'];
+        ksort($data);
+        $data['sign'] = md5(urldecode(http_build_query($data)) . 'fixture-key');
+        $url = '/api/v1/guest/payment/notify/EPay/' . $channel->uuid;
+        $this->post($url, $data)->assertOk()->assertContent('success');
+        $this->post($url, $data)->assertOk()->assertContent('success');
+        $this->assertSame(Order::STATUS_COMPLETED, $order->fresh()->status);
+        $this->assertSame(1, $buyer->fresh()->reset_count);
+        $this->assertDatabaseCount('v2_payment_receipt', 1);
+    }
+
+    public function test_cancelled_payment_reclaims_only_the_returned_balance_and_opens_once(): void
+    {
+        $buyer = $this->makeUser();
+        $order = $this->makeOrder($buyer, $this->makePlan(), [
+            'payment_id' => 2, 'total_amount' => 900, 'handling_amount' => 10, 'balance_amount' => 200,
+        ]);
+        $this->assertTrue((new OrderService($order))->cancel());
+        $this->assertSame(200, $buyer->fresh()->balance);
+        $payments = new GatewayReceiptService();
+        $this->assertSame($order->id, $payments->receive($order->trade_no, 'late', 2, 910)?->id);
+        $this->assertNull($payments->receive($order->trade_no, 'late', 2, 910));
+        (new OrderHandleJob($order->trade_no))->handle();
+        (new OrderHandleJob($order->trade_no))->handle();
+        $this->assertNull($payments->receive($order->trade_no, 'late', 2, 910));
+        $this->assertSame(0, $buyer->fresh()->balance);
+        $this->assertSame(1, $buyer->fresh()->reset_count);
+        $this->assertSame(Order::STATUS_COMPLETED, $order->fresh()->status);
+        $this->assertDatabaseCount('v2_payment_receipt', 1);
+        $this->assertNull($payments->receive($order->trade_no, 'second-payment', 2, 910));
+        $this->assertDatabaseHas('v2_payment_receipt', ['callback_no' => 'second-payment', 'state' => 'review']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('conflictingLatePayments')]
+    public function test_late_payment_conflicts_remain_available_for_reconciliation(string $conflict): void
+    {
+        $buyer = $this->makeUser();
+        $plan = $this->makePlan();
+        $order = $this->makeOrder($buyer, $plan, ['payment_id' => 2, 'total_amount' => 900, 'balance_amount' => 200]);
+        (new OrderService($order))->cancel($conflict === 'admin' ? 'admin' : 'timeout');
+        match ($conflict) {
+            'spent balance' => $buyer->update(['balance' => 150]),
+            'changed entitlement' => $buyer->update(['expired_at' => time() + 86400]),
+            'new order' => $this->makeOrder($buyer, $plan),
+            'coupon' => $order->update(['coupon_id' => 123]),
+            default => null,
+        };
+        $amount = match ($conflict) {'unknown amount' => null, 'wrong amount' => 901, default => 900};
+        $channel = $conflict === 'wrong channel' ? 3 : 2;
+        $payments = new GatewayReceiptService();
+        $this->assertNull($payments->receive($order->trade_no, 'external-receipt', $channel, $amount));
+        $this->assertNull($payments->receive($order->trade_no, 'external-receipt', $channel, $amount));
+        $this->assertSame(Order::STATUS_CANCELLED, $order->fresh()->status);
+        $this->assertSame($conflict === 'spent balance' ? 150 : 200, $buyer->fresh()->balance);
+        $this->assertDatabaseCount('v2_payment_receipt', 1);
+        $this->assertDatabaseHas('v2_payment_receipt', ['state' => 'review', 'order_id' => $order->id]);
+    }
+
+    public static function conflictingLatePayments(): array
+    {
+        return array_map(fn ($case) => [$case], ['spent balance', 'changed entitlement', 'new order',
+            'coupon', 'admin', 'unknown amount', 'wrong amount', 'wrong channel']);
+    }
+
+    public function test_signed_invoice_mismatch_and_unconfirmed_settlement_are_held(): void
+    {
+        $buyer = $this->makeUser();
+        $order = $this->makeOrder($buyer, $this->makePlan(), ['payment_id' => 2, 'total_amount' => 450]);
+        $service = new GatewayReceiptService();
+        $this->assertNull($service->receive($order->trade_no, 'mismatch', 2, null, null, 400));
+        $this->assertNull($service->receive($order->trade_no, 'review', 2, null, '待核实', 450));
+        $this->assertDatabaseHas('v2_payment_receipt', ['callback_no' => 'mismatch', 'state' => 'review']);
+        $this->assertDatabaseHas('v2_payment_receipt', ['callback_no' => 'review', 'state' => 'review']);
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+    }
+
+    public function test_legacy_gateway_pending_payments_and_manual_review_resolution(): void
+    {
+        $buyer = $this->makeUser();
+        $order = $this->makeOrder($buyer, $this->makePlan(), ['payment_id' => 2, 'total_amount' => 450]);
+        $service = new GatewayReceiptService();
+        $this->assertSame($order->id, $service->receive($order->trade_no, 'legacy', 2, null)?->id);
+        $this->assertNull($service->receive($order->trade_no, 'extra', 2, 450));
+        $base = '/api/v2/' . admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key'))));
+        Sanctum::actingAs($buyer);
+        $this->getJson($base . '/order/receipts')->assertForbidden();
+        $admin = $this->makeUser(['email' => 'ops@example.test', 'is_admin' => 1]);
+        Sanctum::actingAs($admin);
+        $record = $this->getJson($base . '/order/receipts')->assertOk()->assertJsonPath('total', 1)->json('data.0');
+        $note = ['id' => $record['id'], 'resolution' => '退款单 QA-123'];
+        $this->postJson($base . '/order/resolveReceipt', $note)->assertOk();
+        $this->postJson($base . '/order/resolveReceipt', $note)->assertStatus(409);
+        $this->getJson($base . '/order/receipts?state=resolved')->assertJsonPath('data.0.resolved_by', $admin->id);
+    }
+
+    public function test_commission_caps_apply_to_the_purchaser_and_all_settlement_tiers(): void
+    {
+        admin_setting(['commission_order_cap' => '2.00', 'commission_buyer_cap' => '3.00',
+            'commission_distribution_enable' => 1, 'commission_distribution_l1' => 60,
+            'commission_distribution_l2' => 40, 'commission_distribution_l3' => 0, 'withdraw_close_enable' => 0]);
+        $buyer = $this->makeUser();
+        $upper = $this->makeUser(['email' => 'upper@example.test']);
+        $inviter = $this->makeUser(['email' => 'inviter@example.test', 'invite_user_id' => $upper->id]);
+        $plan = $this->makePlan();
+        $amounts = [201, 200, 200, 50];
+        $orders = array_map(fn ($amount) => $this->makeOrder($buyer, $plan, ['invite_user_id' => $inviter->id,
+            'status' => Order::STATUS_COMPLETED, 'commission_status' => 1, 'commission_balance' => $amount]), $amounts);
+        (new CheckCommission())->autoPayCommission();
+        (new CheckCommission())->autoPayCommission();
+        $this->assertSame([3, 2, 2, 3], array_map(fn ($o) => $o->fresh()->commission_status, $orders));
+        $this->assertSame(220, $inviter->fresh()->commission_balance);
+        $this->assertSame(80, $upper->fresh()->commission_balance);
+        $this->assertSame(300, (int) DB::table('v2_commission_log')->where('user_id', $buyer->id)->sum('get_amount'));
+    }
+
+    public function test_receipts_for_orders_from_before_the_migration(): void
+    {
+        $buyer = $this->makeUser(['balance' => 300]);
+        $plan = $this->makePlan();
+        $cancelled = $this->makeOrder($buyer, $plan, [
+            'status' => Order::STATUS_CANCELLED, 'payment_id' => 2, 'total_amount' => 900,
+        ]);
+        $completed = $this->makeOrder($buyer, $plan, [
+            'status' => Order::STATUS_COMPLETED, 'payment_id' => 2, 'total_amount' => 900,
+            'callback_no' => 'pre-upgrade-paid',
+        ]);
+        $service = new GatewayReceiptService();
+        $this->assertNull($service->receive($cancelled->trade_no, 'late-after-upgrade', 2, 900));
+        $this->assertDatabaseHas('v2_payment_receipt', ['order_id' => $cancelled->id, 'state' => 'review']);
+        $this->assertSame(Order::STATUS_CANCELLED, $cancelled->fresh()->status);
+        $this->assertNull($service->receive($completed->trade_no, 'pre-upgrade-paid', 2, 900));
+        $this->assertDatabaseHas('v2_payment_receipt', ['order_id' => $completed->id, 'state' => 'applied']);
+        $this->assertSame(300, $buyer->fresh()->balance);
+        $this->assertNull($buyer->fresh()->plan_id);
+    }
+
+    public function test_separate_buyers_have_independent_caps_and_zero_removes_the_cap(): void
+    {
+        admin_setting(['commission_order_cap' => 0, 'commission_buyer_cap' => 1,
+            'commission_distribution_enable' => 0, 'withdraw_close_enable' => 0]);
+        $inviter = $this->makeUser(['email' => 'inviter@example.test']);
+        $plan = $this->makePlan();
+        $commission = ['invite_user_id' => $inviter->id, 'status' => Order::STATUS_COMPLETED,
+            'commission_status' => 1, 'commission_balance' => 150];
+        foreach (['b', 'c', 'd'] as $email) {
+            $buyer = $this->makeUser(['email' => $email . '@example.test']);
+            $this->makeOrder($buyer, $plan, $commission);
+        }
+        (new CheckCommission())->autoPayCommission();
+        $this->assertSame(300, $inviter->fresh()->commission_balance);
+        admin_setting(['commission_buyer_cap' => 0]);
+        $this->makeOrder($buyer, $plan, $commission);
+        (new CheckCommission())->autoPayCommission();
+        $this->assertSame(450, $inviter->fresh()->commission_balance);
     }
 
     private function makeUser(array $overrides = []): User

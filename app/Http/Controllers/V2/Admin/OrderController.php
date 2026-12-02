@@ -20,6 +20,25 @@ use Illuminate\Support\Facades\Log;
 class OrderController extends Controller
 {
 
+    public function receipts(Request $request)
+    {
+        $request->validate(['state' => 'in:review,resolved', 'page' => 'integer|min:1']);
+        $rows = DB::table('v2_payment_receipt as r')
+            ->leftJoin('v2_order as o', 'o.id', '=', 'r.order_id')
+            ->where('r.state', $request->input('state', 'review'))
+            ->orderByDesc('r.id')->paginate(20, ['r.*', 'o.user_id', 'o.cancel_source']);
+        return $this->paginate($rows);
+    }
+
+    public function resolveReceipt(Request $request)
+    {
+        $data = $request->validate(['id' => 'required|integer', 'resolution' => 'required|string|max:255']);
+        $updated = DB::table('v2_payment_receipt')->where('id', $data['id'])->where('state', 'review')
+            ->update(['state' => 'resolved', 'resolution' => $data['resolution'],
+                'resolved_at' => time(), 'resolved_by' => $request->user()->id]);
+        return $updated ? $this->success(true) : $this->fail([409, '记录已处理或不存在']);
+    }
+
     public function detail(Request $request)
     {
         $order = Order::with(['user', 'plan', 'commission_log', 'invite_user'])->find($request->input('id'));
@@ -172,7 +191,7 @@ class OrderController extends Controller
             return $this->fail([400, '只能对待支付的订单进行操作']);
 
         $orderService = new OrderService($order);
-        if (!$orderService->cancel()) {
+        if (!$orderService->cancel('admin')) {
             return $this->fail([400, '更新失败']);
         }
         return $this->success(true);
@@ -191,7 +210,12 @@ class OrderController extends Controller
         }
 
         try {
-            $order->update($params);
+            $updated = Order::whereKey($order->id)->where('commission_status', '<>', 2)
+                ->whereIn('status', [Order::STATUS_COMPLETED, Order::STATUS_DISCOUNTED])
+                ->update($params);
+            if (!$updated) {
+                return $this->fail([409, '订单未完成、佣金已结算或状态未改变']);
+            }
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '更新失败']);
@@ -214,12 +238,13 @@ class OrderController extends Controller
         }
 
         $userService = new UserService();
-        if ($userService->isNotCompleteOrderByUserId($user->id)) {
-            return $this->fail([400, '该用户还有待支付的订单，无法分配']);
-        }
-
         try {
             DB::beginTransaction();
+            $user = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            if ($userService->isNotCompleteOrderByUserId($user->id)) {
+                DB::rollBack();
+                return $this->fail([400, '该用户还有待支付的订单，无法分配']);
+            }
             $order = new Order();
             $orderService = new OrderService($order);
             $order->user_id = $user->id;

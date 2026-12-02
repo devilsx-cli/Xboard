@@ -114,6 +114,7 @@ class Server extends Model
     protected $table = 'v2_server';
 
     protected $guarded = ['id'];
+    protected $hidden = ['dynamic_limit'];
     protected $casts = [
         'group_ids' => 'array',
         'route_ids' => 'array',
@@ -121,6 +122,7 @@ class Server extends Model
         'protocol_settings' => 'array',
         'custom_outbounds' => 'array',
         'custom_routes' => 'array',
+        'dynamic_limit' => 'array',
         'cert_config' => 'array',
         'last_check_at' => 'integer',
         'last_push_at' => 'integer',

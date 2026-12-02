@@ -17,6 +17,7 @@ class ManageController extends Controller
     public function getNodes(Request $request)
     {
         $servers = ServerService::getAllServers()->map(function ($item) {
+            $item->makeVisible('dynamic_limit');
             $item['groups'] = ServerGroup::whereIn('id', $item['group_ids'] ?? [])->get(['name', 'id']);
             $item['parent'] = $item->parent;
             return $item;
@@ -52,6 +53,17 @@ class ManageController extends Controller
     public function save(ServerSave $request)
     {
         $params = $request->validated();
+        if (isset($params['dynamic_limit'])) {
+            $rule = $params['dynamic_limit'];
+            $rule['enabled'] = (bool) $rule['enabled'];
+            foreach (['trigger_time', 'trigger_speed', 'speed', 'time'] as $field) {
+                if (isset($rule[$field])) {
+                    $rule[$field] = (int) $rule[$field];
+                }
+            }
+            $rule['white_user_ids'] = array_values(array_map('intval', $rule['white_user_ids'] ?? []));
+            $params['dynamic_limit'] = $rule;
+        }
         if ($request->input('id')) {
             $server = Server::find($request->input('id'));
             if (!$server) {

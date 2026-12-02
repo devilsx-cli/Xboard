@@ -45,21 +45,26 @@ WORKDIR /www
 COPY .docker /
 
 ARG CACHEBUST=1
-ARG REPO_URL=https://github.com/cedar2025/Xboard
+ARG REPO_URL=https://github.com/devilsx-cli/Xboard
 ARG BRANCH_NAME=master
+ARG SOURCE_REVISION
 
 RUN echo "Attempting to clone branch: ${BRANCH_NAME} from ${REPO_URL} with CACHEBUST: ${CACHEBUST}" && \
     rm -rf ./* && \
     rm -rf .git && \
     git config --global --add safe.directory /www && \
-    git clone --depth 1 --branch ${BRANCH_NAME} ${REPO_URL} . && \
-    git submodule update --init --recursive --force
+    git clone --depth 1 --branch "${BRANCH_NAME}" "${REPO_URL}" . && \
+    if [ -n "$SOURCE_REVISION" ] && [ "$(git rev-parse HEAD)" != "$SOURCE_REVISION" ]; then \
+        git fetch --depth 1 origin "$SOURCE_REVISION" && git checkout --detach "$SOURCE_REVISION"; \
+    fi && \
+    git submodule update --init --recursive --force && \
+    if [ -f scripts/prepare-admin.php ]; then php scripts/prepare-admin.php; fi
 
 COPY .docker/supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY .docker/caddy/Caddyfile /etc/caddy/Caddyfile
 COPY .docker/php/zz-xboard.ini /usr/local/etc/php/conf.d/zz-xboard.ini
 
-RUN composer install --no-cache --no-dev --no-security-blocking \
+RUN composer install --no-cache --no-dev \
     && php artisan storage:link \
     && chown -R www:www /www \
     && chmod -R 775 /www \

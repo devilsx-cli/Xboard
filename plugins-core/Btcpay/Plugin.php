@@ -4,6 +4,7 @@ namespace Plugin\Btcpay;
 
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
+use App\Services\GatewayReceiptService;
 use App\Exceptions\ApiException;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
@@ -78,37 +79,42 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         ];
     }
 
-    public function notify($params): array|bool
+    public function notify($params): array
     {
-        $payload = trim(request()->getContent());
-        $headers = getallheaders();
-        $headerName = 'Btcpay-Sig';
-        $signraturHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-        $json_param = json_decode($payload, true);
-
-        $computedSignature = "sha256=" . \hash_hmac('sha256', $payload, $this->getConfig('btcpay_webhook_key'));
-
-        if (!$this->hashEqual($signraturHeader, $computedSignature)) {
-            throw new ApiException('HMAC signature does not match', 400);
+        $payload = request()->getContent();
+        $secret = $this->getConfig('btcpay_webhook_key');
+        if (!is_string($secret) || trim($secret) === '' ||
+            !hash_equals('sha256=' . hash_hmac('sha256', $payload, $secret), (string) request()->header('BTCPay-Sig'))) {
+            throw new ApiException('Invalid BTCPay signature', 400);
         }
-
-        $context = stream_context_create(array(
-            'http' => array(
-                'method' => 'GET',
-                'header' => "Authorization:" . "token " . $this->getConfig('btcpay_api_key') . "\r\n"
-            )
-        ));
-
-        $invoiceDetail = file_get_contents($this->getConfig('btcpay_url') . 'api/v1/stores/' . $this->getConfig('btcpay_storeId') . '/invoices/' . $json_param['invoiceId'], false, $context);
-        $invoiceDetail = json_decode($invoiceDetail, true);
-
-        $out_trade_no = $invoiceDetail['metadata']["orderId"];
-        $pay_trade_no = $json_param['invoiceId'];
-        
-        return [
-            'trade_no' => $out_trade_no,
-            'callback_no' => $pay_trade_no
+        $event = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
+        if (($event['type'] ?? null) !== 'InvoiceSettled') {
+            return ['ignored' => true];
+        }
+        $id = $event['invoiceId'] ?? '';
+        $store = (string) $this->getConfig('btcpay_storeId');
+        if (!is_string($id) || !preg_match('/^[a-zA-Z0-9_-]{1,128}$/D', $id) || ($event['storeId'] ?? null) !== $store) {
+            throw new ApiException('BTCPay invoice or store mismatch', 400);
+        }
+        $url = rtrim($this->getConfig('btcpay_url'), '/');
+        $invoice = \Illuminate\Support\Facades\Http::withToken($this->getConfig('btcpay_api_key'), 'token')
+            ->withoutRedirecting()->timeout(10)
+            ->get($url . '/api/v1/stores/' . rawurlencode($store) . '/invoices/' . rawurlencode($id))
+            ->throw()->json();
+        if (($invoice['id'] ?? null) !== $id || ($invoice['storeId'] ?? $store) !== $store ||
+            ($invoice['status'] ?? null) !== 'Settled') {
+            throw new ApiException('BTCPay invoice settlement unconfirmed', 503);
+        }
+        $result = [
+            'trade_no' => $invoice['metadata']['orderId'] ?? null,
+            'callback_no' => $id,
+            'invoice_amount' => GatewayReceiptService::cnyCents($invoice['amount'] ?? null),
         ];
+        if (($invoice['currency'] ?? null) !== 'CNY' || $result['invoice_amount'] === null ||
+            !in_array($invoice['additionalStatus'] ?? null, ['None', 'PaidLate'], true)) {
+            $result['review_reason'] = 'BTCPay 账单状态、币种或金额需核对';
+        }
+        return $result;
     }
 
     private function curlPost($url, $params = false)
@@ -129,22 +135,4 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         return $result;
     }
 
-    private function hashEqual($str1, $str2)
-    {
-        if (function_exists('hash_equals')) {
-            return \hash_equals($str1, $str2);
-        }
-
-        if (strlen($str1) != strlen($str2)) {
-            return false;
-        } else {
-            $res = $str1 ^ $str2;
-            $ret = 0;
-
-            for ($i = strlen($res) - 1; $i >= 0; $i--) {
-                $ret |= ord($res[$i]);
-            }
-            return !$ret;
-        }
-    }
-} 
+}

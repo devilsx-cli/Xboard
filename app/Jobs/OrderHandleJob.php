@@ -43,7 +43,7 @@ class OrderHandleJob implements ShouldQueue
             // cancel
             case Order::STATUS_PENDING:
                 if ($order->created_at <= (time() - 3600 * 2)) {
-                    $orderService->cancel();
+                    $orderService->cancel('timeout');
                 }
                 break;
             case Order::STATUS_PROCESSING:

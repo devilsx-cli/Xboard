@@ -22,15 +22,15 @@ class TrafficStatisticsTest extends TestCase
 
     public function test_user_job_rolls_back_partial_writes_and_keeps_report_day_on_retry(): void
     {
-        $this->createAccount('first@example.test');
-        $this->createAccount('second@example.test');
+        $first = $this->createAccount('first@example.test');
+        $second = $this->createAccount('second@example.test');
         $reportedAt = strtotime('yesterday 23:59:59');
-        $job = new class (['rate' => 1], [1 => [10, 20], 2 => [30, 40]], 'vless', 'd', $reportedAt) extends StatUserJob {
-            public bool $failSecondUser = true;
+        $job = new class (['rate' => 1], [$first => [10, 20], $second => [30, 40]], 'vless', 'd', $reportedAt) extends StatUserJob {
+            public ?int $failUserId = null;
 
             protected function processUserStat(int $uid, array $traffic, int $recordAt): void
             {
-                if ($uid === 2 && $this->failSecondUser) {
+                if ($uid === $this->failUserId) {
                     throw new RuntimeException('Simulated statistics write failure.');
                 }
 
@@ -38,6 +38,7 @@ class TrafficStatisticsTest extends TestCase
             }
         };
 
+        $job->failUserId = $second;
         try {
             $job->handle();
             $this->fail('The job should fail after processing the first user.');
@@ -46,11 +47,11 @@ class TrafficStatisticsTest extends TestCase
         }
         $this->assertDatabaseCount('v2_stat_user', 0);
 
-        $job->failSecondUser = false;
+        $job->failUserId = null;
         $job->handle();
         $this->assertDatabaseCount('v2_stat_user', 2);
         $this->assertDatabaseHas('v2_stat_user', [
-            'user_id' => 1,
+            'user_id' => $first,
             'u' => 10,
             'd' => 20,
             'record_at' => strtotime('today', $reportedAt),

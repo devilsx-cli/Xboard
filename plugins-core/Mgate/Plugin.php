@@ -45,6 +45,16 @@ class Plugin extends AbstractPlugin implements PaymentInterface
                 'required' => true,
                 'description' => 'MGate应用密钥'
             ],
+            'mgate_paid_status_field' => [
+                'label' => '已签名的支付状态字段',
+                'type' => 'string',
+                'description' => '按商户网关文档填写，如 trade_status。未配置时回调进入人工复核。'
+            ],
+            'mgate_paid_status_value' => [
+                'label' => '已结算状态值',
+                'type' => 'string',
+                'description' => '须与网关定义的最终成功状态完全一致。'
+            ],
             'mgate_source_currency' => [
                 'label' => '源货币',
                 'type' => 'string',
@@ -73,7 +83,11 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
         $curl = new Curl();
         $curl->setUserAgent('MGate');
-        $curl->setOpt(CURLOPT_SSL_VERIFYPEER, 0);
+        if (strtolower((string) parse_url($this->getConfig('mgate_url'), PHP_URL_SCHEME)) !== 'https') {
+            throw new ApiException('MGate 支付网关必须使用 HTTPS');
+        }
+        $curl->setOpt(CURLOPT_SSL_VERIFYPEER, true);
+        $curl->setOpt(CURLOPT_SSL_VERIFYHOST, 2);
         $curl->post($this->getConfig('mgate_url') . '/v1/gateway/fetch', http_build_query($params));
         $result = $curl->response;
 
@@ -131,9 +145,19 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             return false;
         }
 
-        return [
-            'trade_no' => $params['out_trade_no'],
-            'callback_no' => $params['trade_no']
-        ];
+        $result = ['trade_no' => $params['out_trade_no'], 'callback_no' => $params['trade_no']];
+        if (isset($params['app_id']) && (string) $params['app_id'] !== (string) $this->getConfig('mgate_app_id')) {
+            return false;
+        }
+        $field = trim((string) $this->getConfig('mgate_paid_status_field'));
+        $paid = trim((string) $this->getConfig('mgate_paid_status_value'));
+        if ($field === '' || $paid === '') {
+            $result['review_reason'] = 'MGate 缺少可核对的已签名结算状态';
+            return $result;
+        }
+        if (!array_key_exists($field, $params)) {
+            return false;
+        }
+        return (string) $params[$field] === $paid ? $result : ['ignored' => true];
     }
 }

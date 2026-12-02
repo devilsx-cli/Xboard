@@ -7,7 +7,7 @@ use Closure;
 
 class RequestLog
 {
-    private const SENSITIVE_KEYS = ['password', 'token', 'secret', 'key', 'api_key'];
+    private const AUDIT_IDS = ['id', 'user_id', 'plan_id', 'node_id', 'order_id', 'ticket_id'];
 
     public function handle($request, Closure $next)
     {
@@ -23,21 +23,30 @@ class RequestLog
                 return $response;
             }
 
-            $action = $this->resolveAction($request->path());
-            $data = collect($request->all())->except(self::SENSITIVE_KEYS)->toArray();
+            $route = $request->route()?->uri() ?? '';
+            $uri = preg_replace('#^(api/v[12])/[^/]+/#', '$1/{admin}/', $route);
+            $action = $uri === '' ? 'admin.request' : $this->resolveAction($uri);
+            // Request bodies may contain arbitrary plugin credentials and message text.
+            $data = [];
+            foreach (self::AUDIT_IDS as $field) {
+                $id = $request->input($field);
+                if ((is_int($id) || is_string($id)) && ctype_digit((string) $id) && strlen((string) $id) <= 19) {
+                    $data[$field] = (int) $id;
+                }
+            }
 
             AdminAuditLog::insert([
                 'admin_id' => $admin->id,
                 'action' => $action,
                 'method' => $request->method(),
-                'uri' => $request->getRequestUri(),
+                'uri' => $uri ?: 'admin',
                 'request_data' => json_encode($data, JSON_UNESCAPED_UNICODE),
                 'ip' => $request->getClientIp(),
                 'created_at' => time(),
                 'updated_at' => time(),
             ]);
         } catch (\Throwable $e) {
-            \Log::warning('Audit log write failed: ' . $e->getMessage());
+            \Log::warning('Audit log write failed', ['exception_type' => get_class($e)]);
         }
 
         return $response;

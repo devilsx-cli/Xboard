@@ -144,13 +144,18 @@ class OrderController extends Controller
             return $this->fail([400, __('Payment method is not available')]);
         }
         $paymentService = new PaymentService($payment->payment, $payment->id);
-        $order->handling_amount = NULL;
-        if ($payment->handling_fee_fixed || $payment->handling_fee_percent) {
-            $order->handling_amount = (int) round(($order->total_amount * ($payment->handling_fee_percent / 100)) + $payment->handling_fee_fixed);
-        }
-        $order->payment_id = $method;
-        if (!$order->save())
-            return $this->fail([400, __('Request failed, please try again later')]);
+        $order = DB::transaction(function () use ($order, $payment) {
+            $current = Order::whereKey($order->id)->where('status', Order::STATUS_PENDING)->lockForUpdate()->first();
+            if (!$current) {
+                throw new ApiException(__('Order does not exist or has been paid'));
+            }
+            $current->handling_amount = ($payment->handling_fee_fixed || $payment->handling_fee_percent)
+                ? (int) round($current->total_amount * $payment->handling_fee_percent / 100 + $payment->handling_fee_fixed)
+                : null;
+            $current->payment_id = $payment->id;
+            $current->saveOrFail();
+            return $current;
+        }, 3);
         $result = $paymentService->pay([
             'trade_no' => $tradeNo,
             'total_amount' => isset($order->handling_amount) ? ($order->total_amount + $order->handling_amount) : $order->total_amount,

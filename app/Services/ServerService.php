@@ -373,6 +373,8 @@ class ServerService
             default => [],
         };
 
+        $response['dynamic_limit'] = $node->dynamic_limit ?? ['enabled' => false];
+
         if (!empty($node['route_ids'])) {
             $response['routes'] = self::getRoutes($node['route_ids']);
         }

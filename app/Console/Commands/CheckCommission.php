@@ -60,74 +60,67 @@ class CheckCommission extends Command
 
     public function autoPayCommission()
     {
-        $orderIds = Order::where('commission_status', 1)
-            ->whereNotNull('invite_user_id')
-            ->pluck('id');
-        foreach ($orderIds as $orderId) {
-            DB::beginTransaction();
-            try {
-                $order = Order::whereKey($orderId)
-                    ->where('commission_status', 1)
-                    ->whereNotNull('invite_user_id')
-                    ->lockForUpdate()
-                    ->first();
-                if (!$order || !$this->payHandle($order->invite_user_id, $order)) {
-                    DB::rollBack();
-                    continue;
+        Order::where('commission_status', 1)->whereNotNull('invite_user_id')
+            ->select('id')->chunkById(200, function ($orders) {
+                foreach ($orders as $candidate) {
+                    DB::transaction(function () use ($candidate) {
+                        $order = Order::whereKey($candidate->id)->where('commission_status', 1)
+                            ->whereIn('status', [Order::STATUS_COMPLETED, Order::STATUS_DISCOUNTED])
+                            ->lockForUpdate()->first();
+                        if (!$order) {
+                            return;
+                        }
+                        // Serialize settlements from the same purchaser, including different orders.
+                        $buyer = User::whereKey($order->user_id)->lockForUpdate()->first();
+                        $orderCap = (int) round((float) admin_setting('commission_order_cap', 0) * 100);
+                        $buyerCap = (int) round((float) admin_setting('commission_buyer_cap', 0) * 100);
+                        if (!$buyer || ($orderCap > 0 && $order->commission_balance > $orderCap)) {
+                            $order->update(['commission_status' => 3]);
+                            return;
+                        }
+                        $remaining = $buyerCap > 0
+                            ? max(0, $buyerCap - (int) CommissionLog::where('user_id', $buyer->id)->sum('get_amount'))
+                            : PHP_INT_MAX;
+                        $paid = $this->payInviters($order, min($remaining, (int) $order->commission_balance));
+                        $order->update(['commission_status' => $paid > 0 ? 2 : 3,
+                            'actual_commission_balance' => $paid]);
+                    }, 5);
                 }
-                $order->commission_status = 2;
-                if (!$order->save()) {
-                    DB::rollBack();
-                    continue;
-                }
-                DB::commit();
-            } catch (\Throwable $e) {
-                DB::rollBack();
-                throw $e;
-            }
-        }
+            });
     }
 
-    public function payHandle($inviteUserId, Order $order)
+    private function payInviters(Order $order, int $remaining): int
     {
-        $level = 3;
-        if ((int)admin_setting('commission_distribution_enable', 0)) {
-            $commissionShareLevels = [
-                0 => (int)admin_setting('commission_distribution_l1'),
-                1 => (int)admin_setting('commission_distribution_l2'),
-                2 => (int)admin_setting('commission_distribution_l3')
-            ];
-        } else {
-            $commissionShareLevels = [
-                0 => 100
-            ];
-        }
-        for ($l = 0; $l < $level; $l++) {
-            $inviter = User::find($inviteUserId);
-            if (!$inviter) continue;
-            if (!isset($commissionShareLevels[$l])) continue;
-            $commissionBalance = $order->commission_balance * ($commissionShareLevels[$l] / 100);
-            if (!$commissionBalance) continue;
-            if ((int)admin_setting('withdraw_close_enable', 0)) {
-                $inviter->increment('balance', $commissionBalance);
-            } else {
-                $inviter->increment('commission_balance', $commissionBalance);
+        $shares = (int) admin_setting('commission_distribution_enable', 0)
+            ? [admin_setting('commission_distribution_l1'), admin_setting('commission_distribution_l2'),
+                admin_setting('commission_distribution_l3')]
+            : [100];
+        $account = (int) admin_setting('withdraw_close_enable', 0) ? 'balance' : 'commission_balance';
+        $id = $order->invite_user_id;
+        $seen = [$order->user_id => true];
+        $total = 0;
+        foreach ($shares as $share) {
+            if (!$id || isset($seen[$id]) || $remaining <= 0) {
+                break;
             }
-            if (!$inviter->save()) {
-                return false;
+            $seen[$id] = true;
+            $inviter = User::whereKey($id)->lockForUpdate()->first();
+            if (!$inviter) {
+                break;
             }
+            $id = $inviter->invite_user_id;
+            $amount = min($remaining, (int) round($order->commission_balance * (float) $share / 100));
+            if ($amount <= 0) {
+                continue;
+            }
+            $inviter->increment($account, $amount);
             CommissionLog::create([
-                'invite_user_id' => $inviteUserId,
-                'user_id' => $order->user_id,
-                'trade_no' => $order->trade_no,
-                'order_amount' => $order->total_amount,
-                'get_amount' => $commissionBalance
+                'invite_user_id' => $inviter->id, 'user_id' => $order->user_id,
+                'trade_no' => $order->trade_no, 'order_amount' => $order->total_amount, 'get_amount' => $amount,
             ]);
-            $inviteUserId = $inviter->invite_user_id;
-            // update order actual commission balance
-            $order->actual_commission_balance = $order->actual_commission_balance + $commissionBalance;
+            $remaining -= $amount;
+            $total += $amount;
         }
-        return true;
+        return $total;
     }
-
 }

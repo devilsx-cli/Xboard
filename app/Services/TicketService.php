@@ -54,11 +54,15 @@ class TicketService
 
     public function createTicket($userId, $subject, $level, $message)
     {
-        try {
-            DB::beginTransaction();
-            if (Ticket::where('status', 0)->where('user_id', $userId)->lockForUpdate()->first()) {
-                DB::rollBack();
+        return DB::transaction(function () use ($userId, $subject, $level, $message) {
+            User::whereKey($userId)->lockForUpdate()->firstOrFail();
+            $tickets = Ticket::where('user_id', $userId);
+            if ((clone $tickets)->where('status', Ticket::STATUS_OPENING)->exists()) {
                 throw new ApiException('存在未关闭的工单');
+            }
+            $limit = (int) admin_setting('ticket_daily_limit', 3);
+            if ($limit > 0 && $tickets->where('created_at', '>', now()->timestamp - 86400)->count() >= $limit) {
+                throw new ApiException("最近24小时最多创建 {$limit} 个工单，请稍后再试", 429);
             }
             $ticket = Ticket::create([
                 'user_id' => $userId,
@@ -76,15 +80,10 @@ class TicketService
                 'message' => $message
             ]);
             if (!$ticketMessage) {
-                DB::rollBack();
                 throw new ApiException('工单消息创建失败');
             }
-            DB::commit();
             return $ticket;
-        } catch (\Exception $e) {
-            DB::rollBack();
-            throw $e;
-        }
+        }, 3);
     }
 
     // 半小时内不再重复通知

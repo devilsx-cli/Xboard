@@ -55,6 +55,23 @@ class LoginServiceTest extends TestCase
         $this->assertNull(Cache::get(CacheKey::get('EMAIL_VERIFY_CODE', $user->email)));
     }
 
+    public function test_busy_email_code_and_mail_link_cannot_be_consumed_twice(): void
+    {
+        $user = $this->createUser('worker@example.test', 'before');
+        $codeKey = CacheKey::get('EMAIL_VERIFY_CODE', $user->email);
+        Cache::put($codeKey, 123456, 300);
+        $lock = Cache::lock($codeKey . ':consume', 10);
+        $this->assertTrue($lock->get());
+        $this->assertFalse($this->service->resetPassword($user->email, '123456', 'later')[0]);
+        $lock->release();
+        $this->assertTrue($this->service->resetPassword($user->email, '123456', 'later')[0]);
+        $this->assertFalse($this->service->resetPassword($user->email, '123456', 'again')[0]);
+        Cache::put(CacheKey::get('TEMP_TOKEN', 'test-key'), $user->id, 60);
+        $links = app(\App\Services\Auth\MailLinkService::class);
+        $this->assertSame($user->id, $links->handleTokenLogin('test-key'));
+        $this->assertNull($links->handleTokenLogin('test-key'));
+    }
+
     public function test_reset_password_uses_canonical_email_for_verification_code(): void
     {
         $user = $this->createUser('José@example.com', 'old-password');
@@ -90,7 +107,7 @@ class LoginServiceTest extends TestCase
             'email' => $email,
             'password' => password_hash($password, PASSWORD_DEFAULT),
             'uuid' => Helper::guid(true),
-            'token' => Helper::guid(true),
+            'token' => Helper::guid(),
             'created_at' => time(),
             'updated_at' => time(),
         ]);

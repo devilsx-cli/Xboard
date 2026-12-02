@@ -1,0 +1,15 @@
+.ops-search, .ops-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem }
+.ops-search input { flex:1 1 14rem; min-width:0 }
+.ops-receipts { margin-top:.75rem; border:1px solid hsl(var(--border)); border-radius:.5rem; padding:.65rem .85rem }
+.ops-receipts summary { cursor:pointer; font-weight:500 }
+.ops-receipts section, .ops-receipts article { display:grid; gap:.5rem; padding-block:.75rem }
+.ops-receipts article { border-top:1px solid hsl(var(--border)); overflow-wrap:anywhere }
+.ops-receipts article button { justify-self:start }
+@media (max-width: 767px) {
+    .ops-user-tools > div { flex-wrap:wrap; min-width:0 }
+    .ops-user-tools button, .ops-buttons button, .ops-search button { min-height:2.75rem }
+    .ops-filter-sheet { display:flex; flex-direction:column; max-height:100dvh; overflow-y:auto; padding-bottom:max(1rem,env(safe-area-inset-bottom)) }
+    .ops-filter-sheet .ops-conditions { height:clamp(7rem,calc(100dvh - 20rem),65dvh) }
+    .ops-ticket-drawer { height:92dvh; max-height:92dvh; padding-bottom:env(safe-area-inset-bottom) }
+    .ops-search input, .ops-filter-sheet input, .ops-ticket-drawer textarea { font-size:16px }
+}

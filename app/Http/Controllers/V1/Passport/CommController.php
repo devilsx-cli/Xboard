@@ -38,10 +38,19 @@ class CommController extends Controller
             }
         }
 
-        if (Cache::get(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email))) {
+        $key = CacheKey::get('EMAIL_VERIFY_CODE', $email);
+        $cooldown = CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email);
+        $code = random_int(100000, 999999);
+        $issued = Cache::lock($key . ':consume', 10)->get(function () use ($key, $cooldown, $code) {
+            if (!Cache::add($cooldown, time(), 60)) {
+                return false;
+            }
+            Cache::put($key, $code, 300);
+            return true;
+        });
+        if (!$issued) {
             return $this->fail([400, __('Email verification code has been sent, please request again later')]);
         }
-        $code = rand(100000, 999999);
         $subject = admin_setting('app_name', 'XBoard') . __('Email verification code');
 
         SendEmailJob::dispatch([
@@ -55,8 +64,6 @@ class CommController extends Controller
             ]
         ]);
 
-        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $email), $code, 300);
-        Cache::put(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email), time(), 60);
         return $this->success(true);
     }
 

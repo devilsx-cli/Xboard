@@ -21,12 +21,11 @@ add_safe_directory() {
 add_safe_directory "$repo_root"
 add_safe_directory "$repo_root/public/assets/admin"
 
-git fetch --all && git reset --hard origin/master && git pull origin master
-rm -rf composer.lock composer.phar
-wget https://github.com/composer/composer/releases/latest/download/composer.phar -O composer.phar
-php composer.phar update -vvv
-git submodule update --init --recursive --force
-php artisan xboard:update
+git fetch --all && git reset --hard origin/master && git pull origin master || exit 1
+wget https://github.com/composer/composer/releases/latest/download/composer.phar -O composer.phar || exit 1
+php composer.phar install --no-interaction || exit 1
+git submodule update --init --recursive --force && php scripts/prepare-admin.php || exit 1
+php artisan xboard:update || exit 1
 
 if [ -f "/etc/init.d/bt" ] || [ -f "/.dockerenv" ]; then
   chown -R www:www $(pwd);

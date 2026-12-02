@@ -137,6 +137,23 @@ class ServerSave extends FormRequest
             'excludes' => 'nullable|array',
             'ips' => 'nullable|array',
             'rate' => 'required|numeric',
+            'dynamic_limit' => 'sometimes|nullable|array:enabled,duration,trigger_time,trigger_speed,speed,time,white_user_ids',
+            'dynamic_limit.enabled' => [Rule::requiredIf(fn () => is_array($this->input('dynamic_limit'))), 'boolean'],
+            'dynamic_limit.duration' => ['bail', 'sometimes', 'nullable', 'string', 'max:512', function ($attribute, $value, $fail) {
+                foreach (explode(',', $value) as $period) {
+                    if (!preg_match('/^((?:[01]\d|2[0-3]):[0-5]\d)-((?:[01]\d|2[0-3]):[0-5]\d|24:00)$/D', trim($period), $match)
+                        || strcmp($match[1], $match[2]) >= 0) {
+                        $fail('时段请使用 HH:mm-HH:mm，跨午夜请拆成两段。');
+                        return;
+                    }
+                }
+            }],
+            'dynamic_limit.trigger_time' => 'required_if:dynamic_limit.enabled,true|integer|between:1,86400',
+            'dynamic_limit.trigger_speed' => 'required_if:dynamic_limit.enabled,true|integer|between:2,16000',
+            'dynamic_limit.speed' => 'required_if:dynamic_limit.enabled,true|integer|between:1,15999|lt:dynamic_limit.trigger_speed',
+            'dynamic_limit.time' => 'required_if:dynamic_limit.enabled,true|integer|between:1,2678400',
+            'dynamic_limit.white_user_ids' => 'sometimes|array|list|max:10000',
+            'dynamic_limit.white_user_ids.*' => 'integer|between:1,2147483647|distinct',
             'rate_time_enable' => 'nullable|boolean',
             'rate_time_ranges' => 'nullable|array',
             'custom_outbounds' => 'nullable|array',

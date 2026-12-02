@@ -154,6 +154,11 @@ class RegisterService
         $password = $request->input('password');
         $inviteCode = $request->input('invite_code');
 
+        if ((int) admin_setting('email_verify', 0)
+            && !EmailVerificationCode::consume($email, (string) $request->input('email_code'))) {
+            return [false, [400, __('Incorrect email verification code')]];
+        }
+
         // 处理邀请码获取邀请人ID
         $inviteUserId = null;
         if ($inviteCode) {
@@ -182,11 +187,6 @@ class RegisterService
         }
 
         HookManager::call('user.register.after', $user);
-
-        // 清除邮箱验证码
-        if ((int) admin_setting('email_verify', 0)) {
-            Cache::forget(CacheKey::get('EMAIL_VERIFY_CODE', $email));
-        }
 
         // 更新最近登录时间
         $user->last_login_at = time();

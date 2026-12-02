@@ -4,6 +4,7 @@ namespace Plugin\Coinbase;
 
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
+use App\Services\GatewayReceiptService;
 use App\Exceptions\ApiException;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
@@ -78,25 +79,40 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
     public function notify($params): array
     {
-        $payload = trim(request()->getContent());
-        $json_param = json_decode($payload, true);
-
-        $headerName = 'X-Cc-Webhook-Signature';
-        $headers = getallheaders();
-        $signatureHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-        $computedSignature = \hash_hmac('sha256', $payload, $this->getConfig('coinbase_webhook_key'));
-
-        if (!$this->hashEqual($signatureHeader, $computedSignature)) {
-            throw new ApiException('HMAC signature does not match', 400);
+        $payload = request()->getContent();
+        $secret = $this->getConfig('coinbase_webhook_key');
+        if (!is_string($secret) || trim($secret) === '' ||
+            !hash_equals(hash_hmac('sha256', $payload, $secret), (string) request()->header('X-CC-Webhook-Signature'))) {
+            throw new ApiException('Invalid Coinbase signature', 400);
         }
-
-        $out_trade_no = $json_param['event']['data']['metadata']['outTradeNo'];
-        $pay_trade_no = $json_param['event']['id'];
-        
-        return [
-            'trade_no' => $out_trade_no,
-            'callback_no' => $pay_trade_no
+        $event = json_decode($payload, true, flags: JSON_THROW_ON_ERROR)['event'] ?? [];
+        if (($event['type'] ?? null) !== 'charge:confirmed') {
+            return ['ignored' => true];
+        }
+        $charge = $event['data'] ?? [];
+        $invoice = $charge['pricing']['local'] ?? [];
+        $result = [
+            'trade_no' => $charge['metadata']['outTradeNo'] ?? null,
+            'callback_no' => $event['id'] ?? null,
+            'invoice_amount' => GatewayReceiptService::cnyCents($invoice['amount'] ?? null),
         ];
+        if (($invoice['currency'] ?? null) !== 'CNY' || $result['invoice_amount'] === null) {
+            $result['review_reason'] = 'Coinbase 账单币种或面额需核对';
+        }
+        $payments = $charge['payments'] ?? [];
+        $total = 0;
+        foreach ($payments as $payment) {
+            $local = $payment['value']['local'] ?? [];
+            $amount = GatewayReceiptService::cnyCents($local['amount'] ?? null);
+            if (($payment['status'] ?? null) !== 'CONFIRMED' || ($local['currency'] ?? null) !== 'CNY' || $amount === null) {
+                return $result;
+            }
+            $total += $amount;
+        }
+        if ($payments && $total > 0) {
+            $result['paid_amount'] = $total;
+        }
+        return $result;
     }
 
     private function curlPost($url, $params = false)
@@ -117,22 +133,4 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         return $result;
     }
 
-    private function hashEqual($str1, $str2)
-    {
-        if (function_exists('hash_equals')) {
-            return \hash_equals($str1, $str2);
-        }
-
-        if (strlen($str1) != strlen($str2)) {
-            return false;
-        } else {
-            $res = $str1 ^ $str2;
-            $ret = 0;
-
-            for ($i = strlen($res) - 1; $i >= 0; $i--) {
-                $ret |= ord($res[$i]);
-            }
-            return !$ret;
-        }
-    }
-} 
+}

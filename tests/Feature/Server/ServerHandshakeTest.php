@@ -48,7 +48,7 @@ class ServerHandshakeTest extends TestCase
         $response->assertStatus(422);
     }
 
-    public function test_clashmeta_and_verge_subscriptions_match_numeric_and_string_node_groups(): void
+    public function test_subscription_routes_preserve_node_groups_and_negotiate_router_formats(): void
     {
         $user = User::create([
             'email' => 'subscription-group@example.test',
@@ -62,7 +62,12 @@ class ServerHandshakeTest extends TestCase
         foreach ([
             'Numeric Group' => [1, Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
             'Legacy String Group' => ['1', Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
-            'AnyTLS Group' => [1, Server::TYPE_ANYTLS, ['tls' => ['server_name' => 'example.test']]],
+            'AnyTLS Group' => [1, Server::TYPE_ANYTLS, ['tls' => ['server_name' => 'example.test'], 'alpn' => 'h2,http/1.1']],
+            '香港 SS2022' => [1, Server::TYPE_SHADOWSOCKS, ['cipher' => '2022-blake3-aes-128-gcm']],
+            'Legacy SS' => [1, Server::TYPE_SHADOWSOCKS, ['cipher' => 'aes-128-gcm']],
+            'Vision' => [1, Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 2, 'flow' => 'xtls-rprx-vision',
+                'reality_settings' => ['server_name' => 'example.test', 'short_id' => 'abcd',
+                    'public_key' => rtrim(strtr(base64_encode(str_repeat('k', 32)), '+/', '-_'), '=')]]],
             'Other Group' => [2, Server::TYPE_VLESS, ['network' => 'tcp', 'tls' => 0]],
         ] as $name => [$groupId, $type, $settings]) {
             Server::create([
@@ -85,6 +90,12 @@ class ServerHandshakeTest extends TestCase
             [$url, 'clash-verge/v2.5.2'],
             ['/s/' . $user->token, 'clash-verge/v2.5.2'],
             ['/s/' . $user->token, 'mihomo/1.19.34'],
+            [$url, 'clash-verge/v2.4.5'],
+            [$url, 'OpenClash'],
+            ['/s/' . $user->token, 'OpenClash/v0.47.0'],
+            [$url, 'Nikki'],
+            [$url, 'Clash.Meta'],
+            [$url . '&flag=mihomo', 'passwall/25.1'],
         ] as [$path, $userAgent]) {
             $response = $this->get($path, ['User-Agent' => $userAgent])->assertOk();
 
@@ -92,7 +103,41 @@ class ServerHandshakeTest extends TestCase
             $this->assertSame('vless', $proxies['Numeric Group'] ?? null);
             $this->assertSame('vless', $proxies['Legacy String Group'] ?? null);
             $this->assertSame('anytls', $proxies['AnyTLS Group'] ?? null);
+            $this->assertSame('ss', $proxies['香港 SS2022'] ?? null);
+            $this->assertSame('vless', $proxies['Vision'] ?? null);
             $this->assertArrayNotHasKey('Other Group', $proxies);
+        }
+
+        foreach ([[$url, 'clash'], [$url . '&flag=clash', 'OpenClash']] as [$path, $userAgent]) {
+            $response = $this->get($path, ['User-Agent' => $userAgent])->assertOk();
+            $this->assertSame(['Legacy SS'], array_column(Yaml::parse($response->getContent())['proxies'], 'name'));
+        }
+
+        foreach ([
+            [$url, 'passwall/25.1'], ['/s/' . $user->token, 'PassWall2/25.1'],
+            [$url, 'Wget/1.21 (HomeProxy, like v2rayN)'], [$url, 'v2rayN/9.99'],
+            [$url, 'curl/8.7'], [$url . '&flag=general', 'OpenClash'],
+        ] as [$path, $userAgent]) {
+            $response = $this->get($path, ['User-Agent' => $userAgent])->assertOk();
+            $decoded = base64_decode($response->getContent(), true);
+            $this->assertNotFalse($decoded);
+            $nodes = [];
+            foreach (explode("\r\n", trim($decoded)) as $uri) {
+                $parts = parse_url($uri);
+                $nodes[rawurldecode($parts['fragment'])] = $parts;
+            }
+            $this->assertCount(6, $nodes);
+            $ss = $nodes['香港 SS2022'];
+            $this->assertSame('ss', $ss['scheme']);
+            $this->assertSame('2022-blake3-aes-128-gcm', $ss['user']);
+            $this->assertSame(Server::where('name', '香港 SS2022')->firstOrFail()->generateServerPassword($user), rawurldecode($ss['pass']));
+            parse_str($nodes['Vision']['query'], $vision);
+            $this->assertSame('reality', $vision['security']);
+            $this->assertSame('xtls-rprx-vision', $vision['flow']);
+            $this->assertSame('abcd', $vision['sid']);
+            parse_str($nodes['AnyTLS Group']['query'], $anytls);
+            $this->assertSame('example.test', $anytls['sni']);
+            $this->assertSame('h2,http/1.1', $anytls['alpn']);
         }
     }
 

@@ -26,6 +26,7 @@ class ServerObserver
             'route_ids',
             'custom_outbounds',
             'custom_routes',
+            'dynamic_limit',
             'cert_config',
         ])) {
             NodeSyncService::notifyConfigUpdated($server->id);

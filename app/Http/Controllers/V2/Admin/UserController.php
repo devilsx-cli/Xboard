@@ -16,12 +16,13 @@ use App\Services\UserService;
 use App\Traits\QueryOperators;
 use App\Utils\Helper;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
@@ -47,114 +48,87 @@ class UserController extends Controller
     }
 
     // Apply filters and sorts to the query builder.
-    private function applyFiltersAndSorts(Request $request, Builder|QueryBuilder $builder): void
+    private function applyFiltersAndSorts(Request $request, Builder $builder): void
     {
         $this->applyFilters($request, $builder);
         $this->applySorting($request, $builder);
     }
 
     // Apply filters to the query builder.
-    private function applyFilters(Request $request, Builder|QueryBuilder $builder): void
+    private function applyFilters(Request $request, Builder $builder): void
     {
         if (!$request->has('filter')) {
             return;
         }
 
-        collect($request->input('filter'))->each(function ($filter) use ($builder) {
-            $field = $filter['id'];
-            $value = $filter['value'];
-            $logic = strtolower($filter['logic'] ?? 'and');
-
-            if ($logic === 'or') {
-                $builder->orWhere(function ($query) use ($field, $value) {
-                    $this->buildFilterQuery($query, $field, $value);
-                });
-            } else {
-                $builder->where(function ($query) use ($field, $value) {
-                    $this->buildFilterQuery($query, $field, $value);
-                });
+        $filters = $request->validate(['filter' => 'array|max:50', 'filter.*.id' => 'required|string',
+            'filter.*.value' => 'present', 'filter.*.logic' => 'sometimes|in:and,or'])['filter'];
+        $builder->where(function ($group) use ($filters) {
+            foreach ($filters as $filter) {
+                $method = ($filter['logic'] ?? 'and') === 'or' ? 'orWhere' : 'where';
+                $group->$method(fn ($q) => $this->buildFilterQuery($q, $filter['id'], $filter['value']));
             }
         });
     }
 
-    // Build one filter query condition.
-    private function buildFilterQuery(Builder|QueryBuilder $query, string $field, mixed $value): void
+    private function userColumn(string $field, ?string $table = null): mixed
     {
-        // 处理关联查询
-        if (str_contains($field, '.')) {
-            if (!method_exists($query, 'whereHas')) {
-                return;
-            }
-            [$relation, $relationField] = explode('.', $field);
-            $query->whereHas($relation, function ($q) use ($relationField, $value) {
-                if (is_array($value)) {
-                    $values = $relationField === 'email'
-                        ? array_map(static fn ($value) => User::normalizeEmail((string) $value), $value)
-                        : $value;
-                    $q->whereIn($relationField, $values);
-                } elseif (is_string($value) && str_contains($value, ':')) {
-                    [$operator, $filterValue] = explode(':', $value, 2);
-                    if ($relationField === 'email') {
-                        $filterValue = User::normalizeEmail($filterValue);
-                    }
-                    $this->applyQueryCondition($q, $relationField, $operator, $filterValue);
-                } else {
-                    $filterValue = $relationField === 'email' ? User::normalizeEmail((string) $value) : $value;
-                    $q->where($relationField, 'like', "%{$filterValue}%");
-                }
-            });
-            return;
-        }
-
-        // 处理数组值的 'in' 操作
-        if (is_array($value)) {
-            $values = $field === 'email'
-                ? array_map(static fn ($value) => User::normalizeEmail((string) $value), $value)
-                : $value;
-            $query->whereIn($field === 'group_ids' ? 'group_id' : $field, $values);
-            return;
-        }
-
-        // 处理基于运算符的过滤
-        if (!is_string($value) || !str_contains($value, ':')) {
-            $filterValue = $field === 'email' ? User::normalizeEmail((string) $value) : $value;
-            $query->where($field, 'like', "%{$filterValue}%");
-            return;
-        }
-
-        [$operator, $filterValue] = explode(':', $value, 2);
-        if ($field === 'email') {
-            $filterValue = User::normalizeEmail($filterValue);
-        }
-
-        // 转换数字字符串为适当的类型
-        if (is_numeric($filterValue)) {
-            $filterValue = strpos($filterValue, '.') !== false
-                ? (float) $filterValue
-                : (int) $filterValue;
-        }
-
-        // 处理计算字段
-        $queryField = match ($field) {
-            'total_used' => DB::raw('(u + d)'),
-            default => $field
+        return match ($field) {
+            'group_ids', 'permission_group' => 'group_id',
+            'total_used', 'used_traffic' => DB::raw('CAST((u + d) AS DECIMAL(21,0))'),
+            'online_count' => DB::raw('CAST(COALESCE(online_count, 0) AS DECIMAL(21,0))'),
+            'id', 'email', 'plan_id', 'group_id', 'uuid', 'token', 'banned', 'is_admin', 'is_staff',
+            'invite_user_id', 'balance', 'commission_balance', 'remarks', 'created_at', 'updated_at',
+            'expired_at', 'transfer_enable', 'device_limit', 'speed_limit', 'u', 'd' => $field,
+            default => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field)
+                && Schema::hasColumn($table ?? (new User())->getTable(), $field)
+                    ? $field : throw ValidationException::withMessages(['filter' => '未知的用户字段']),
         };
-
-        $this->applyQueryCondition($query, $queryField, $operator, $filterValue);
     }
 
-    // Apply sorting rules to the query builder.
-    private function applySorting(Request $request, Builder|QueryBuilder $builder): void
+    private function buildFilterQuery($query, string $field, mixed $value): void
     {
-        if (!$request->has('sort')) {
+        if (str_contains($field, '.')) {
+            if (!in_array($field, ['invite_user.email', 'plan.name', 'group.name'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['filter' => '未知的关联筛选字段']);
+            }
+            [$relation, $field] = explode('.', $field, 2);
+            $query->whereHas($relation, fn ($q) => $this->buildFilterQuery($q, $field, $value));
             return;
         }
+        $column = $this->userColumn($field, $query->getModel()->getTable());
+        if (is_array($value)) {
+            if (count($value) > 500 || count(array_filter($value, 'is_scalar')) !== count($value)) {
+                throw ValidationException::withMessages(['filter' => '筛选值格式错误']);
+            }
+            $query->whereIn($column, $field === 'email' ? array_map([User::class, 'normalizeEmail'], $value) : $value);
+            return;
+        }
+        $op = 'like';
+        if (is_string($value) && preg_match('/^(eq|lt|lte|gt|gte|contains|like|notlike|null|notnull):(.*)$/s', $value, $m)) {
+            $op = $m[1] === 'contains' ? 'like' : $m[1];
+            $value = $m[2];
+        }
+        if ($field === 'email') {
+            $value = User::normalizeEmail((string) $value);
+        }
+        $this->applyQueryCondition($query, $column, $op, $value);
+    }
 
-        collect($request->input('sort'))->each(function ($sort) use ($builder) {
-            $field = $sort['id'];
-            $direction = $sort['desc'] ? 'DESC' : 'ASC';
-            $builder->orderBy($field, $direction);
-        });
+    private function applySorting(Request $request, Builder $builder): void
+    {
+        $sort = $request->input('sort', []);
+        if ($sort === null || $sort === '') {
+            return;
+        }
+        if (is_string($sort)) { // CSV, bulk mail and bulk updates use the legacy shape.
+            $sort = [['id' => $sort, 'desc' => strtoupper($request->input('sort_type', 'DESC')) === 'DESC']];
+        } else {
+            $request->validate(['sort' => 'array|max:12', 'sort.*.id' => 'required|string']);
+        }
+        foreach ($sort as $item) {
+            $builder->orderBy($this->userColumn($item['id']), filter_var($item['desc'] ?? false, FILTER_VALIDATE_BOOLEAN) ? 'desc' : 'asc');
+        }
     }
 
     // Resolve bulk operation scope and normalize user_ids.
@@ -166,7 +140,10 @@ class UserController extends Controller
         $hasSelection = is_array($userIds) && count(array_filter($userIds, static fn($v) => is_numeric($v))) > 0;
         $hasFilter = $request->has('filter') && !empty($request->input('filter'));
 
-        if (!in_array($scope, ['selected', 'filtered', 'all'], true)) {
+        if ($scope !== null && !in_array($scope, ['selected', 'filtered', 'all'], true)) {
+            throw ValidationException::withMessages(['scope' => '批量操作范围无效']);
+        }
+        if ($scope === null) {
             if ($hasSelection) {
                 $scope = 'selected';
             } elseif ($hasFilter) {
@@ -176,6 +153,9 @@ class UserController extends Controller
             }
         }
 
+        if ($scope === 'filtered' && !$hasFilter) {
+            throw ValidationException::withMessages(['filter' => '批量操作的筛选条件不能为空']);
+        }
         $normalizedIds = [];
         if ($scope === 'selected') {
             $normalizedIds = is_array($userIds) ? $userIds : [];
@@ -194,6 +174,7 @@ class UserController extends Controller
     // Fetch paginated user list (filters + sorting).
     public function fetch(Request $request)
     {
+        $request->validate(['pageSize' => 'integer|min:1|max:1000', 'current' => 'integer|min:1']);
         $current = $request->input('current', 1);
         $pageSize = $request->input('pageSize', 10);
 
@@ -626,16 +607,12 @@ class UserController extends Controller
             }
         }
 
-        $sortType = in_array($request->input('sort_type'), ['ASC', 'DESC']) ? $request->input('sort_type') : 'DESC';
-        $sort = $request->input('sort') ? $request->input('sort') : 'created_at';
-
         $builder = User::query()
             ->with('plan:id,name')
             ->orderBy('id', 'desc');
 
         if ($scope === 'filtered') {
             // filtered: apply filters/sort
-            $builder->orderBy($sort, $sortType);
             $this->applyFiltersAndSorts($request, $builder);
         } elseif ($scope === 'selected') {
             $builder->whereIn('id', $userIds);
@@ -696,14 +673,10 @@ class UserController extends Controller
             }
         }
 
-        $sortType = in_array($request->input('sort_type'), ['ASC', 'DESC']) ? $request->input('sort_type') : 'DESC';
-        $sort = $request->input('sort') ? $request->input('sort') : 'created_at';
-
         $builder = User::query()->orderBy('id', 'desc');
 
         if ($scope === 'filtered') {
             // filtered: keep current semantics
-            $builder->orderBy($sort, $sortType);
             $this->applyFiltersAndSorts($request, $builder);
         } elseif ($scope === 'selected') {
             $builder->whereIn('id', $userIds);

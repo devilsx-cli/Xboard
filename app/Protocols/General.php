@@ -9,7 +9,7 @@ use App\Support\AbstractProtocol;
 
 class General extends AbstractProtocol
 {
-    public $flags = ['general', 'v2rayn', 'v2rayng', 'passwall', 'ssrplus', 'sagernet'];
+    public $flags = ['general', 'v2rayn', 'v2rayng', 'passwall', 'passwall2', 'homeproxy', 'ssrplus', 'sagernet'];
 
     public $allowedProtocols = [
         Server::TYPE_VMESS,
@@ -430,6 +430,9 @@ class General extends AbstractProtocol
             'sni' => data_get($protocol_settings, 'tls.server_name'),
             'insecure' => data_get($protocol_settings, 'tls.allow_insecure')
         ];
+        if ($alpn = self::normalizeAlpn(data_get($protocol_settings, 'alpn'))) {
+            $params['alpn'] = implode(',', $alpn);
+        }
         $query = http_build_query($params);
         $addr = Helper::wrapIPv6($server['host']);
         $uri = "anytls://{$password}@{$addr}:{$server['port']}?{$query}#{$name}";

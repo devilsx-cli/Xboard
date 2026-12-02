@@ -18,6 +18,13 @@
     $manifestPath = public_path('assets/admin/manifest.json');
     $manifest = file_exists($manifestPath) ? json_decode(file_get_contents($manifestPath), true) : null;
     $entry = is_array($manifest) ? ($manifest['index.html'] ?? null) : null;
+    $operations = public_path('assets/admin/operations.json');
+    if ($entry && is_file($operations)) {
+      $overlay = json_decode(file_get_contents($operations), true);
+      if (($overlay['source'] ?? null) === $entry['file'] && is_file(public_path('assets/admin/' . $overlay['file']))) {
+        $manifest['index.html']['file'] = $overlay['file'];
+      }
+    }
     $scripts = [];
     $styles = [];
     $locales = [];
@@ -77,6 +84,7 @@
     <script src="/assets/admin/locales/zh-CN.js"></script>
     <script src="/assets/admin/locales/ko-KR.js"></script>
   @endif
+  <link rel="stylesheet" href="/assets/admin-operations.css" />
 </head>
 
 <body>

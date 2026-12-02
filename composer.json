@@ -21,6 +21,7 @@
         "laravel/horizon": "^5.30",
         "laravel/octane": "2.11.*",
         "laravel/prompts": "^0.3",
+        "laravel/reverb": "^1.8",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^2.10",
         "linfo/linfo": "^4.0",

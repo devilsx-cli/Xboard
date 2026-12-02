@@ -13,28 +13,30 @@ class TicketController extends Controller
 {
     private function applyFiltersAndSorts(Request $request, $builder)
     {
-        if ($request->has('filter')) {
-            collect($request->input('filter'))->each(function ($filter) use ($builder) {
-                $key = $filter['id'];
-                $value = $filter['value'];
-                $builder->where(function ($query) use ($key, $value) {
-                    if (is_array($value)) {
-                        $query->whereIn($key, $value);
-                    } else {
-                        $query->where($key, 'like', "%{$value}%");
-                    }
-                });
-            });
+        $fields = 'in:id,user_id,subject,level,status,reply_status,last_reply_user_id,created_at,updated_at';
+        $request->validate([
+            'filter' => 'array|max:50', 'filter.*.id' => ['required', $fields], 'filter.*.value' => 'present',
+            'sort' => 'array|max:10', 'sort.*.id' => ['required', $fields], 'sort.*.desc' => 'sometimes|boolean',
+        ]);
+        foreach ($request->input('filter', []) as $filter) {
+            $field = $filter['id'];
+            $value = $filter['value'];
+            if (is_array($value)) {
+                if (count($value) !== count(array_filter($value, 'is_scalar'))) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['filter' => '筛选值格式错误']);
+                }
+                $builder->whereIn($field, $value);
+            } elseif ($field === 'subject') {
+                $builder->where($field, 'like', "%{$value}%");
+            } else {
+                $builder->where($field, $value);
+            }
         }
-
-        if ($request->has('sort')) {
-            collect($request->input('sort'))->each(function ($sort) use ($builder) {
-                $key = $sort['id'];
-                $value = $sort['desc'] ? 'DESC' : 'ASC';
-                $builder->orderBy($key, $value);
-            });
+        foreach ($request->input('sort', []) as $sort) {
+            $builder->orderBy($sort['id'], ($sort['desc'] ?? false) ? 'desc' : 'asc');
         }
     }
+
     public function fetch(Request $request)
     {
         if ($request->input('id')) {
@@ -58,7 +60,7 @@ class TicketController extends Controller
         }
         $ticket->messages->each(fn($msg) => $msg->setRelation('ticket', $ticket));
         $result = $ticket->toArray();
-        $result['user'] = UserController::transformUserData($ticket->user);
+        $result['user'] = $ticket->user ? UserController::transformUserData($ticket->user) : null;
 
         return $this->success($result);
     }
@@ -70,12 +72,14 @@ class TicketController extends Controller
      */
     private function fetchTickets(Request $request)
     {
+        $request->validate(['email' => 'nullable|string|max:255', 'pageSize' => 'integer|min:1|max:500',
+            'current' => 'integer|min:1']);
         $ticketModel = Ticket::with('user')
             ->when($request->has('status'), function ($query) use ($request) {
                 $query->where('status', $request->input('status'));
             })
             ->when($request->has('reply_status'), function ($query) use ($request) {
-                $query->whereIn('reply_status', $request->input('reply_status'));
+                $query->whereIn('reply_status', (array) $request->input('reply_status'));
             })
             ->when($request->filled('email'), function ($query) use ($request) {
                 $query->whereHas('user', function ($q) use ($request) {
@@ -85,7 +89,7 @@ class TicketController extends Controller
 
         $this->applyFiltersAndSorts($request, $ticketModel);
         $tickets = $ticketModel
-            ->latest('updated_at')
+            ->latest('updated_at')->orderByDesc('id')
             ->paginate(
                 perPage: $request->integer('pageSize', 10),
                 page: $request->integer('current', 1)
@@ -94,7 +98,7 @@ class TicketController extends Controller
         // 获取items然后映射转换
         $items = collect($tickets->items())->map(function ($ticket) {
             $ticketData = $ticket->toArray();
-            $ticketData['user'] = UserController::transformUserData($ticket->user);
+            $ticketData['user'] = $ticket->user ? UserController::transformUserData($ticket->user) : null;
             return $ticketData;
         })->all();
 

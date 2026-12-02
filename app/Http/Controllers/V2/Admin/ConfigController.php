@@ -95,6 +95,8 @@ class ConfigController extends Controller
                 'invite_never_expire' => (bool) admin_setting('invite_never_expire', 0),
                 'commission_first_time_enable' => (bool) admin_setting('commission_first_time_enable', 1),
                 'commission_auto_check_enable' => (bool) admin_setting('commission_auto_check_enable', 1),
+                'commission_order_cap' => admin_setting('commission_order_cap', 0),
+                'commission_buyer_cap' => admin_setting('commission_buyer_cap', 0),
                 'commission_withdraw_limit' => admin_setting('commission_withdraw_limit', 100),
                 'commission_withdraw_method' => admin_setting('commission_withdraw_method', Dict::WITHDRAW_METHOD_WHITELIST_DEFAULT),
                 'withdraw_close_enable' => (bool) admin_setting('withdraw_close_enable', 0),
@@ -117,6 +119,7 @@ class ConfigController extends Controller
                 'currency' => admin_setting('currency', 'CNY'),
                 'currency_symbol' => admin_setting('currency_symbol', '¥'),
                 'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
+                'ticket_daily_limit' => (int) admin_setting('ticket_daily_limit', 3),
             ],
             'subscribe' => [
                 'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),

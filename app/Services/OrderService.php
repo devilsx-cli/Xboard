@@ -376,10 +376,10 @@ class OrderService
         return true;
     }
 
-    public function cancel(): bool
+    public function cancel(string $source = 'user'): bool
     {
         try {
-            $cancelledOrder = DB::transaction(function () {
+            $cancelledOrder = DB::transaction(function () use ($source) {
                 $order = $this->lockCurrentOrderWhenStatus(Order::STATUS_PENDING);
                 if (!$order) {
                     return null;
@@ -387,6 +387,11 @@ class OrderService
 
                 HookManager::call('order.cancel.before', $order);
 
+                $buyer = User::whereKey($order->user_id)->lockForUpdate()->first();
+                $order->cancelled_at = time();
+                $order->cancel_source = $source;
+                $order->cancel_plan_id = $buyer?->plan_id;
+                $order->cancel_expired_at = $buyer?->expired_at;
                 $order->status = Order::STATUS_CANCELLED;
                 if (!$order->save()) {
                     throw new \RuntimeException('Failed to save order status.');
