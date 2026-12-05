@@ -53,6 +53,35 @@ class AdminMonitoringTest extends TestCase
         $this->getJson($this->url('/plan/fetch'))->assertJsonPath('data.0.active_users_count', $count + 1);
     }
 
+    public function test_dashboard_matches_all_plan_counts_as_usage_and_expiry_change(): void
+    {
+        $this->freezeTime();
+        Sanctum::actingAs($this->account('admin', ['is_admin' => true]));
+        $once = Plan::create(['name' => 'Once', 'transfer_enable' => 1, 'prices' => [Plan::PERIOD_ONETIME => 10]]);
+        $monthly = Plan::create(['name' => 'Retired', 'sell' => false, 'transfer_enable' => 1,
+            'prices' => [Plan::PERIOD_MONTHLY => 10]]);
+        $quota = ['expired_at' => null, 'transfer_enable' => 10000, 'u' => 4900, 'd' => 5000];
+        $buyer = $this->account('once', ['plan_id' => $once->id] + $quota);
+        $this->account('below', ['plan_id' => $once->id, 'd' => 4999] + $quota);
+        $this->account('monthly', ['plan_id' => $monthly->id, 'expired_at' => now()->timestamp + 60] + $quota);
+        $this->account('expired', ['plan_id' => $monthly->id, 'expired_at' => now()->timestamp] + $quota);
+        $this->account('unassigned', ['plan_id' => null, 'u' => 0] + $quota);
+        $this->account('missing', ['plan_id' => $monthly->id + 1000, 'u' => 0] + $quota);
+
+        $check = function (int $expected) {
+            $plans = $this->getJson($this->url('/plan/fetch'))->assertOk()->json('data');
+            $this->assertSame($expected, array_sum(array_column($plans, 'active_users_count')));
+            $this->getJson($this->url('/stat/getStats'))->assertOk()
+                ->assertJsonPath('data.activeUsers', $expected)
+                ->assertJsonPath('data.totalUsers', 7);
+        };
+        $check(2);
+        $buyer->update(['u' => 0, 'd' => 0]);
+        $check(3);
+        $this->travel(60)->seconds();
+        $check(2);
+    }
+
     public function test_monitor_is_private_paged_and_expires_without_changing_client_data(): void
     {
         $url = $this->url('/user/dynamicLimits');

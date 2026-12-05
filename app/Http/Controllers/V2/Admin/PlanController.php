@@ -21,17 +21,7 @@ class PlanController extends Controller
             ])
             ->withCount([
                 'users',
-                'users as active_users_count' => function ($query) {
-                    $query->where(function ($q) {
-                        // Display only. A non-expiring subscription keeps its last 1% usable.
-                        $q->where('expired_at', '>', time())
-                          ->orWhere(function ($once) {
-                              $once->whereNull('expired_at')
-                                  ->where('transfer_enable', '>', 0)
-                                  ->whereRaw('(COALESCE(u, 0) + COALESCE(d, 0)) < transfer_enable * 0.99');
-                          });
-                    });
-                }
+                'users as active_users_count' => fn ($query) => $query->activeForPlanStats(),
             ])
             ->get();
 

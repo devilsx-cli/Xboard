@@ -125,6 +125,19 @@ class User extends Authenticatable
         return $query->where('email', self::normalizeEmail($email));
     }
 
+    // Shared by the two admin counts only. The last 1% remains usable.
+    public function scopeActiveForPlanStats(Builder $query): Builder
+    {
+        return $query->where(function (Builder $eligible) {
+            $eligible->where('expired_at', '>', now()->timestamp)
+                ->orWhere(function (Builder $once) {
+                    $once->whereNull('expired_at')
+                        ->where('transfer_enable', '>', 0)
+                        ->whereRaw('(COALESCE(u, 0) + COALESCE(d, 0)) < transfer_enable * 0.99');
+                });
+        });
+    }
+
     // 获取邀请人信息
     public function invite_user(): BelongsTo
     {

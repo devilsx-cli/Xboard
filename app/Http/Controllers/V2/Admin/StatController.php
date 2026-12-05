@@ -334,11 +334,8 @@ class StatController extends Controller
         // Total users
         $totalUsers = User::count();
 
-        // Active users (users with valid subscription)
-        $activeUsers = User::where(function ($query) {
-            $query->where('expired_at', '>=', time())
-                ->orWhere('expired_at', NULL);
-        })->count();
+        // Match the sum across existing plans, including plans no longer on sale.
+        $activeUsers = User::has('plan')->activeForPlanStats()->count();
 
         // Previous month income for growth calculation
         $twoMonthsAgoIncome = Order::where('created_at', '>=', $twoMonthsAgoStart)
