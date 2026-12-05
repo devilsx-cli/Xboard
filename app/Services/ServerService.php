@@ -223,6 +223,7 @@ class ServerService
      */
     public static function updateMetrics(Server $node, array $metrics): void
     {
+        DynamicLimitMonitor::record($node, $metrics);
         $nodeType = strtoupper($node->type);
         $nodeId = $node->id;
         $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);

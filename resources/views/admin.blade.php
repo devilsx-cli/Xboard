@@ -84,7 +84,7 @@
     <script src="/assets/admin/locales/zh-CN.js"></script>
     <script src="/assets/admin/locales/ko-KR.js"></script>
   @endif
-  <link rel="stylesheet" href="/assets/admin-operations.css" />
+  <link rel="stylesheet" href="/assets/admin-operations.css?v={{ substr(hash_file('sha256', public_path('assets/admin-operations.css')), 0, 12) }}" />
 </head>
 
 <body>

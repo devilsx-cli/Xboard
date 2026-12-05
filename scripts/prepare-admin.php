@@ -7,6 +7,11 @@ $manifest = json_decode(file_get_contents("$dir/manifest.json"), true, flags: JS
 $file = $manifest['index.html']['file'];
 $bundle = file_get_contents("$dir/$file");
 $changes = [
+    'children:"有效期内用户"}),Q.jsx("p",{className:"text-xs text-muted-foreground",children:"当前仍在有效期内的活跃用户"' =>
+        'children:"有效用户"}),Q.jsx("p",{className:"text-xs text-muted-foreground",children:"周期套餐按到期时间统计。无到期日的用户须有正额度，且已用流量低于 99%。此统计不影响剩余流量使用。"',
+    'children:["活跃率：",i,"%"]' => 'children:["有效占比 ",i,"%"]',
+    'Q.jsx(u8t,{refetch:t}),Q.jsx(u8e,{placeholder:i("filter.email_search")' =>
+        'Q.jsx(u8t,{refetch:t}),Q.jsx(OperationsDynamicMonitor,{}),Q.jsx(u8e,{placeholder:i("filter.email_search")',
     'custom_outbounds:gy(hy()).default([]),custom_routes:gy(hy()).default([])' =>
         'dynamic_limit:hy().nullable().optional(),custom_outbounds:gy(hy()).default([]),custom_routes:gy(hy()).default([])',
     'Q.jsx($y,{control:x.control,name:"rate_time_enable"' =>

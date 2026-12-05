@@ -10,6 +10,7 @@ use App\Jobs\SendEmailJob;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\AuthService;
+use App\Services\DynamicLimitMonitor;
 use App\Services\NodeSyncService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
@@ -27,6 +28,21 @@ use Illuminate\Validation\ValidationException;
 class UserController extends Controller
 {
     use QueryOperators;
+
+    public function dynamicLimits(Request $request): JsonResponse
+    {
+        $params = $request->validate([
+            'page' => 'sometimes|integer|min:1|max:100000000',
+            'node_id' => 'nullable|integer|min:1',
+            'search' => 'nullable|string|max:255',
+        ]);
+        $data = DynamicLimitMonitor::listing(
+            (int) ($params['page'] ?? 1),
+            (int) ($params['node_id'] ?? 0),
+            trim($params['search'] ?? '')
+        );
+        return response()->json($data)->header('Cache-Control', 'private, no-store');
+    }
 
     public function resetSecret(Request $request)
     {

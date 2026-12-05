@@ -3,6 +3,7 @@
 namespace App\Observers;
 
 use App\Models\Server;
+use App\Services\DynamicLimitMonitor;
 use App\Services\NodeSyncService;
 
 class ServerObserver
@@ -16,6 +17,9 @@ class ServerObserver
 
     public function updated(Server $server): void
     {
+        if ($server->wasChanged(['dynamic_limit', 'enabled'])) {
+            DynamicLimitMonitor::forget($server->id);
+        }
         if ($server->wasChanged('group_ids')) {
             NodeSyncService::notifyFullSync($server->id);
         } elseif ($server->wasChanged([

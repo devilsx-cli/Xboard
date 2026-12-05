@@ -13,3 +13,59 @@
     .ops-ticket-drawer { height:92dvh; max-height:92dvh; padding-bottom:env(safe-area-inset-bottom) }
     .ops-search input, .ops-filter-sheet input, .ops-ticket-drawer textarea { font-size:16px }
 }
+
+.ops-user-tools, .ops-user-tools > div { flex-wrap:wrap; min-width:0 }
+.ops-limit-trigger { gap:.4rem }
+.ops-limit-sheet[role=dialog] {
+    display:flex; flex-direction:column; gap:0; padding:0;
+    width:min(32rem,100vw); max-width:none; height:100vh; height:100dvh;
+    overflow:auto; overscroll-behavior:contain; font-size:.875rem;
+}
+.ops-limit-sheet .ops-limit-title { padding:1.35rem 3rem .85rem 1.25rem; text-align:left }
+.ops-limit-filters {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.6rem;
+    padding:0 1.25rem 1rem; border-bottom:1px solid hsl(var(--border));
+}
+.ops-limit-filters select {
+    grid-column:1/-1; width:100%; min-width:0; height:2.5rem; padding:0 .55rem;
+    border:1px solid hsl(var(--input)); border-radius:var(--radius,.45rem);
+    background:hsl(var(--background)); color:inherit; text-overflow:ellipsis;
+}
+.ops-limit-scroll {
+    flex:1 0 7rem; overflow-y:auto; overscroll-behavior:contain;
+    padding:.25rem 1.25rem; overflow-wrap:anywhere;
+}
+.ops-limit-scroll article { padding:1rem 0; border-bottom:1px solid hsl(var(--border)) }
+.ops-limit-scroll article:last-child { border:0 }
+.ops-limit-line { display:flex; justify-content:space-between; gap:.75rem; align-items:baseline }
+.ops-limit-line > :last-child { flex:none }
+.ops-limit-hit { margin:.6rem 0 0; padding:.7rem .85rem; background:hsl(var(--muted)); border-radius:.6rem }
+.ops-limit-hit strong { color:#92400e; background:#fef3c7; padding:.12rem .5rem; border-radius:1rem; font-size:.8rem }
+.dark .ops-limit-hit strong { color:#fde68a; background:#573811 }
+.ops-limit-sheet small { display:block; color:hsl(var(--muted-foreground)); font-size:.78rem; line-height:1.6 }
+.ops-limit-hit small:first-of-type { margin-top:.3rem }
+.ops-limit-scroll summary { cursor:pointer; padding:.5rem 0; font-size:.82rem }
+.ops-limit-note { margin-top:.6rem; padding:0 .75rem; border:1px solid hsl(var(--border)); border-radius:.5rem }
+.ops-limit-note p { margin-bottom:.5rem }
+.ops-limit-empty { padding:2.5rem .25rem; text-align:center; color:hsl(var(--muted-foreground)) }
+.ops-limit-footer {
+    display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; font-variant-numeric:tabular-nums;
+    padding:.85rem 1.25rem max(.85rem,env(safe-area-inset-bottom)); border-top:1px solid hsl(var(--border));
+}
+.ops-limit-footer > div { margin-right:auto }
+@media (max-width: 639px) {
+    .ops-limit-trigger span { display:none }
+    .ops-limit-trigger:after { content:"限速" }
+    .ops-user-tools > div:first-child input { min-width:6rem; font-size:16px }
+    .ops-limit-sheet[role=dialog] { width:100vw; border:0; padding-top:env(safe-area-inset-top) }
+    .ops-limit-sheet > button { min-width:2.75rem; min-height:2.75rem; top:calc(.35rem + env(safe-area-inset-top)); right:.4rem; display:grid; place-items:center }
+    .ops-limit-filters, .ops-limit-scroll, .ops-limit-footer { padding-inline:1rem }
+    .ops-limit-filters input, .ops-limit-filters select { font-size:16px; height:2.75rem }
+    .ops-limit-filters button, .ops-limit-footer button { min-height:2.75rem }
+    .ops-limit-footer { gap:.35rem; font-size:.8rem }
+    .ops-limit-footer button { padding-inline:.6rem }
+}
+@media (max-width: 359px) {
+    .ops-limit-trigger:after { content:none }
+    .ops-limit-trigger { min-width:2.75rem }
+}

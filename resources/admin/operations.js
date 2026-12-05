@@ -108,6 +108,129 @@ function OperationsReceipts() {
     ]});
 }
 
+function OperationsDynamicMonitor() {
+    const [open, setOpen] = H.useState(false);
+    return Q.jsxs(g3t, {open, onOpenChange: setOpen, children: [
+        Q.jsx(p3t, {asChild: true, children: Q.jsxs(Lf, {
+            type: "button", variant: "outline", size: "sm", className: "ops-limit-trigger h-8",
+            title: "查看动态限速用户", "aria-label": "查看动态限速用户", children: [
+                Q.jsx("svg", {"aria-hidden": true, width: 16, height: 16, viewBox: "0 0 24 24",
+                    fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round",
+                    children: Q.jsx("path", {d: "M4 19a10 10 0 1 1 16 0ZM12 14l4-6M11 15h2"})}),
+                Q.jsx("span", {children: "动态限速"})
+            ]
+        })}),
+        Q.jsxs(v3t, {className: "ops-limit-sheet", onOpenAutoFocus: e => {
+            // Keep the mobile keyboard closed until the user chooses to search.
+            e.preventDefault();
+            e.currentTarget.focus();
+        }, children: [
+            Q.jsxs(b3t, {className: "ops-limit-title", children: [
+                Q.jsx(x3t, {children: "动态限速"}),
+                Q.jsx(w3t, {children: "按用户汇总 · 打开期间每 10 秒刷新"})
+            ]}),
+            open && Q.jsx(OperationsLimitList, {})
+        ]})
+    ]});
+}
+
+function OperationsLimitList() {
+    const [draft, setDraft] = H.useState("");
+    const [search, setSearch] = H.useState("");
+    const [node, setNode] = H.useState("");
+    const [page, setPage] = H.useState(1);
+    const scroll = H.useRef(null);
+    const list = pC({
+        queryKey: ["dynamicLimits", node, search, page], refetchInterval: 10000, retry: false,
+        staleTime: 0, gcTime: 0, refetchOnMount: "always",
+        queryFn: ({signal}) => IL(OL() + "/user/dynamicLimits", {signal, params: {
+            page, node_id: node || undefined, search: search || undefined
+        }})
+    });
+    const data = list.data;
+    H.useEffect(() => {
+        if (!data) return;
+        if (node && !data.nodes.some(n => String(n.id) === node)) {
+            setNode(""); setPage(1);
+        } else if (page !== data.page) setPage(data.page);
+    }, [data, node, page]);
+    H.useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [node, search, page]);
+    const clock = seconds => new Date(seconds * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+    const release = seconds => {
+        const delta = seconds - data.server_time;
+        const remaining = delta < 60 ? "不足 1 分钟" : "约 " + Math.ceil(delta / 60) + " 分钟";
+        const date = new Date(seconds * 1000);
+        return (delta >= 86400 ? date.toLocaleDateString() + " " : "") + clock(seconds) + "（" + remaining + "）";
+    };
+    const missing = data?.nodes.filter(n => data.missing.includes(n.id)) || [];
+    function limitRow(hit) {
+        return Q.jsxs("div", {className: "ops-limit-hit", children: [
+            Q.jsxs("div", {className: "ops-limit-line", children: [
+                Q.jsx("span", {children: hit.node_name + " · #" + hit.node_id}),
+                Q.jsx("strong", {children: hit.speed_mbps + " Mbps"})
+            ]}),
+            Q.jsx("small", {children: "触发均速 " + hit.trigger_mbps + " Mbps · 上报 " + clock(hit.reported_at)}),
+            Q.jsx("small", {children: "预计解除 " + release(hit.expires_at)})
+        ]}, hit.node_id);
+    }
+    return Q.jsxs(Q.Fragment, {children: [
+        Q.jsxs("form", {className: "ops-limit-filters", role: "search", onSubmit: e => {
+            e.preventDefault(); setSearch(draft.trim()); setPage(1);
+        }, children: [
+            Q.jsx(u8e, {type: "search", placeholder: "邮箱关键词或用户 ID", "aria-label": "邮箱关键词或用户 ID",
+                value: draft, maxLength: 255, onChange: e => {
+                    setDraft(e.target.value);
+                    if (!e.target.value) { setSearch(""); setPage(1); }
+                }}),
+            Q.jsx(Lf, {type: "submit", children: "查询"}),
+            Q.jsxs("select", {"aria-label": "按节点筛选", value: node, onChange: e => {
+                setNode(e.target.value); setPage(1);
+            }, children: [
+                Q.jsx("option", {value: "", children: "全部已启用动态限速的节点"}),
+                node && !data && Q.jsx("option", {value: node, children: "节点 #" + node}),
+                data?.nodes.map(n => Q.jsx("option", {value: n.id, children: n.name + " · #" + n.id}, n.id))
+            ]})
+        ]}),
+        Q.jsxs("div", {ref: scroll, className: "ops-limit-scroll", children: [
+            list.isError ? Q.jsxs("div", {className: "ops-limit-empty", role: "alert", children: [
+                "暂时无法获取限速状态。", Q.jsx(Lf, {variant: "outline", onClick: () => list.refetch(), children: "重试"})
+            ]}) : !data ? Q.jsx("p", {className: "ops-limit-empty", children: "正在读取节点上报…"}) :
+            Q.jsxs(Q.Fragment, {children: [
+                missing.length > 0 && Q.jsxs("details", {className: "ops-limit-note", children: [
+                    Q.jsx("summary", {children: missing.length + " 个节点暂无有效上报，未计入统计"}),
+                    Q.jsx("p", {children: "请检查节点版本、运行状态和上报间隔。"}),
+                    missing.map(n => Q.jsx("p", {children: n.name + " · #" + n.id}, n.id))
+                ]}),
+                data.users.length === 0 && Q.jsx("p", {className: "ops-limit-empty", children:
+                    !data.nodes.length ? "尚未启用节点动态限速" : missing.length ? "暂无可显示的命中记录" :
+                    search ? "没有匹配的限速用户" : "当前没有用户触发动态限速"}),
+                data.users.map(user => Q.jsxs("article", {children: [
+                    Q.jsxs("div", {className: "ops-limit-line", children: [
+                        Q.jsx("b", {children: user.email}), Q.jsx("small", {children: "ID " + user.id})
+                    ]}),
+                    limitRow(user.limits[0]),
+                    user.limits.length > 1 && Q.jsxs("details", {children: [
+                        Q.jsx("summary", {children: "其他 " + (user.limits.length - 1) + " 个节点"}),
+                        user.limits.slice(1).map(limitRow)
+                    ]})
+                ]}, user.id))
+            ]})
+        ]}),
+        data && !list.isError && Q.jsxs("div", {className: "ops-limit-footer", children: [
+            Q.jsxs("div", {children: [
+                Q.jsx("b", {children: !data.nodes.length || missing.length === (node ? 1 : data.nodes.length)
+                    ? "暂无统计" : (search ? "匹配 " : "已确认 ") + data.total + " 人"}),
+                Q.jsx("small", {children: clock(data.server_time) + " 更新"})
+            ]}),
+            Q.jsx(Lf, {variant: "outline", size: "sm", disabled: data.page <= 1,
+                onClick: () => setPage(data.page - 1), children: "上一页"}),
+            Q.jsx("span", {children: data.page + " / " + data.last_page}),
+            Q.jsx(Lf, {variant: "outline", size: "sm", disabled: data.page >= data.last_page,
+                onClick: () => setPage(data.page + 1), children: "下一页"})
+        ]})
+    ]});
+}
+
 function OperationsDynamicLimit({form}) {
     const defaults = {enabled: false, trigger_time: 60, trigger_speed: 100, speed: 30,
         time: 600, duration: "", white_user_ids: []};
