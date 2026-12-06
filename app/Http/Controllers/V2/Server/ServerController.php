@@ -47,6 +47,7 @@ class ServerController extends Controller
     {
         $node = $request->attributes->get('node_info');
         $reportIds = $request->validate([
+            'traffic' => 'sometimes|nullable|array',
             'report_id' => 'sometimes|required|uuid',
             'confirmed_report_id' => 'sometimes|required|uuid',
         ]);

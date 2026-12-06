@@ -124,9 +124,7 @@ class MachineController extends Controller
             'token' => 'required|string',
         ]);
 
-        $machine = ServerMachine::where('id', $request->input('machine_id'))
-            ->where('token', $request->input('token'))
-            ->first();
+        $machine = ServerMachine::authenticated((int) $request->input('machine_id'), $request->input('token'));
 
         if (!$machine || !$machine->is_active) {
             abort(403, 'Machine not found or disabled');

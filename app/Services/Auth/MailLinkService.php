@@ -5,7 +5,8 @@ namespace App\Services\Auth;
 use App\Jobs\SendEmailJob;
 use App\Models\User;
 use App\Utils\CacheKey;
-use App\Utils\Helper;
+use App\Services\AuthService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
 
 class MailLinkService
@@ -34,12 +35,10 @@ class MailLinkService
             return [true, true]; // 成功但用户不存在，保护用户隐私
         }
 
-        $code = Helper::guid();
-        $key = CacheKey::get('TEMP_TOKEN', $code);
-        Cache::put($key, $user->id, 300);
+        $code = self::issueLink($user, 300);
         Cache::put(CacheKey::get('LAST_SEND_LOGIN_WITH_MAIL_LINK_TIMESTAMP', $email), time(), 60);
 
-        $redirectUrl = '/#/login?verify=' . $code . '&redirect=' . ($redirect ? $redirect : 'dashboard');
+        $redirectUrl = '/#/login?verify=' . $code . '&redirect=' . rawurlencode($redirect ?: 'dashboard');
         if (admin_setting('app_url')) {
             $link = admin_setting('app_url') . $redirectUrl;
         } else {
@@ -74,27 +73,42 @@ class MailLinkService
         ]);
     }
 
-    /**
-     * 处理Token登录
-     * 
-     * @param string $token 登录令牌
-     * @return int|null 用户ID或null
-     */
-    public function handleTokenLogin(string $token): ?int
+    public static function issueLink(User $user, int $seconds, ?int $sessionId = null): string
+    {
+        $code = bin2hex(random_bytes(16));
+        Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
+            'id' => $user->id,
+            'session' => $sessionId,
+            'identity' => self::identity($user),
+        ], $seconds);
+        return $code;
+    }
+
+    private static function identity(User $user): string
+    {
+        return hash_hmac('sha256', $user->email . "\0" . $user->password, config('app.key'));
+    }
+
+    public function handleTokenLogin(string $token): ?array
     {
         $key = CacheKey::get('TEMP_TOKEN', $token);
-        $userId = Cache::lock($key . ':consume', 10)->get(fn () => Cache::pull($key));
-
-        if (!$userId) {
+        $grant = Cache::lock($key . ':consume', 10)->get(fn () => Cache::pull($key));
+        // Legacy user-ID-only links cannot prove which credentials authorized them.
+        if (!is_array($grant) || !isset($grant['id'], $grant['identity']) || !array_key_exists('session', $grant)) {
             return null;
         }
 
-        $user = User::find($userId);
-
-        if (!$user || $user->banned) {
-            return null;
-        }
-
-        return $userId;
+        return DB::transaction(function () use ($grant) {
+            $user = User::lockForUpdate()->find($grant['id']);
+            if (!$user || $user->banned || !hash_equals(self::identity($user), $grant['identity'])) {
+                return null;
+            }
+            if ($grant['session'] !== null && !AuthService::sessionValid(
+                $user->tokens()->lockForUpdate()->find($grant['session'])
+            )) {
+                return null;
+            }
+            return (new AuthService($user))->generateAuthData();
+        });
     }
 }

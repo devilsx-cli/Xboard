@@ -5,6 +5,7 @@ namespace Plugin\CoinPayments;
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
+use App\Services\GatewayReceiptService;
 
 class Plugin extends AbstractPlugin implements PaymentInterface
 {
@@ -75,38 +76,39 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         ];
     }
 
-    public function notify($params): array|string
+    public function notify($params): array
     {
-        if (!isset($params['merchant']) || $params['merchant'] != trim($this->getConfig('coinpayments_merchant_id'))) {
-            throw new ApiException('No or incorrect Merchant ID passed');
-        }
-
-        $headers = getallheaders();
-
-        ksort($params);
-        reset($params);
-        $request = stripslashes(http_build_query($params));
-
-        $headerName = 'Hmac';
-        $signHeader = isset($headers[$headerName]) ? $headers[$headerName] : '';
-
-        $hmac = hash_hmac("sha512", $request, trim($this->getConfig('coinpayments_ipn_secret')));
-
-        if (!hash_equals($hmac, $signHeader)) {
+        // The IPN signature covers the original form body, including its field order.
+        // Never merge unsigned query parameters into the verified payload.
+        $body = request()->getContent();
+        $secret = trim((string) $this->getConfig('coinpayments_ipn_secret'));
+        $signature = request()->header('HMAC', '');
+        if ($secret === '' || $body === '' || !hash_equals(hash_hmac('sha512', $body, $secret), $signature)) {
             throw new ApiException('HMAC signature does not match', 400);
         }
-
-        $status = $params['status'];
-        if ($status >= 100 || $status == 2) {
-            return [
-                'trade_no' => $params['item_number'],
-                'callback_no' => $params['txn_id'],
-                'custom_result' => 'IPN OK'
-            ];
-        } else if ($status < 0) {
-            throw new ApiException('Payment Timed Out or Error');
-        } else {
-            return 'IPN OK: pending';
+        parse_str($body, $ipn);
+        $merchant = trim((string) $this->getConfig('coinpayments_merchant_id'));
+        if ($merchant === '' || ($ipn['merchant'] ?? null) !== $merchant || ($ipn['ipn_mode'] ?? null) !== 'hmac') {
+            throw new ApiException('Invalid merchant or IPN mode', 400);
         }
+        $status = filter_var($ipn['status'] ?? null, FILTER_VALIDATE_INT);
+        if ($status === false) {
+            throw new ApiException('Invalid IPN status', 400);
+        }
+        if ($status < 100 && $status !== 2) {
+            return ['ignored' => true];
+        }
+        $result = [
+            'trade_no' => $ipn['item_number'] ?? null,
+            'callback_no' => $ipn['txn_id'] ?? null,
+            'custom_result' => 'IPN OK',
+        ];
+        $currency = strtoupper(trim((string) $this->getConfig('coinpayments_currency')));
+        $amount = GatewayReceiptService::cnyCents($ipn['amount1'] ?? null);
+        if (!$amount || $currency === '' || ($ipn['currency1'] ?? null) !== $currency) {
+            return $result + ['review_reason' => 'CoinPayments 原始币种或账单金额无法核对'];
+        }
+        // The original invoice amount is not proof of the exact amount received on a late payment.
+        return $result + ['invoice_amount' => $amount];
     }
-} 
+}

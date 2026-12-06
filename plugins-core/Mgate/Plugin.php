@@ -158,6 +158,16 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         if (!array_key_exists($field, $params)) {
             return false;
         }
-        return (string) $params[$field] === $paid ? $result : ['ignored' => true];
+        if ((string) $params[$field] !== $paid) {
+            return ['ignored' => true];
+        }
+
+        // Match the signed invoice total in the same minor units used by pay().
+        $amount = filter_var($params['total_amount'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $currency = strtoupper(trim((string) $this->getConfig('mgate_source_currency')) ?: 'CNY');
+        if ($amount === false || (isset($params['source_currency']) && strtoupper((string) $params['source_currency']) !== $currency)) {
+            return $result + ['review_reason' => 'MGate 缺少可核对的已签名账单金额或币种不符'];
+        }
+        return $result + ['invoice_amount' => $amount];
     }
 }

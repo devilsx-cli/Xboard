@@ -59,6 +59,9 @@ class MachineController extends Controller
                 $update['is_active'] = $params['is_active'];
             }
             $machine->update($update);
+            if ($machine->wasChanged('is_active')) {
+                NodeSyncService::pushMachine($machine->id, 'internal.recheck.auth', []);
+            }
             return $this->success(true);
         }
 
@@ -88,6 +91,7 @@ class MachineController extends Controller
         $machine = ServerMachine::find($params['id']);
         $token = ServerMachine::generateToken();
         $machine->update(['token' => $token]);
+        NodeSyncService::pushMachine($machine->id, 'internal.recheck.auth', []);
 
         return $this->success(['token' => $token]);
     }

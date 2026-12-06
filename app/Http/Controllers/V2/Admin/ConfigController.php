@@ -234,6 +234,9 @@ class ConfigController extends Controller
                 $themeService->switch($v);
             }
             admin_setting([$k => $v]);
+            if ($k === 'server_token') {
+                \App\Services\NodeSyncService::push(0, 'internal.recheck.auth', []);
+            }
         }
 
         return $this->success(true);

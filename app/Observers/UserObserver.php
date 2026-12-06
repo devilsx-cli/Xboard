@@ -8,8 +8,6 @@ use App\Services\TrafficResetService;
 
 class UserObserver
 {
-  public bool $afterCommit = true;
-
   public function __construct(
     private readonly TrafficResetService $trafficResetService
   ) {
@@ -17,32 +15,37 @@ class UserObserver
 
   public function updated(User $user): void
   {
-    // With $afterCommit = true, isDirty() is always false after commit.
-    // Use wasChanged() to detect what was actually modified.
     $syncFields = ['group_id', 'uuid', 'speed_limit', 'device_limit', 'banned', 'expired_at', 'transfer_enable', 'u', 'd', 'plan_id'];
     $needsSync = $user->wasChanged($syncFields);
-    $oldGroupId = $user->wasChanged('group_id') ? $user->getOriginal('group_id') : null;
-
-    if ($user->wasChanged(['plan_id', 'expired_at'])) {
-      $this->recalculateNextResetAt($user);
-    }
-
-    if ($needsSync) {
-      NodeUserSyncJob::dispatch($user->id, 'updated', $oldGroupId);
+    // Snapshot the change before Eloquent syncs the original attributes or saves again.
+    $oldGroupId = $user->wasChanged('group_id') ? $user->getRawOriginal('group_id') : null;
+    $reset = $user->wasChanged(['plan_id', 'expired_at']);
+    if ($needsSync || $reset) {
+      $this->schedule($user, 'updated', $oldGroupId, $reset);
     }
   }
 
   public function created(User $user): void
   {
-    $this->recalculateNextResetAt($user);
-    NodeUserSyncJob::dispatch($user->id, 'created');
+    $this->schedule($user, 'created', null, true);
   }
 
   public function deleted(User $user): void
   {
     if ($user->group_id) {
-      NodeUserSyncJob::dispatch($user->id, 'deleted', $user->group_id);
+      $this->schedule($user, 'deleted', $user->group_id, false);
     }
+  }
+
+  private function schedule(User $user, string $action, ?int $oldGroupId, bool $reset): void
+  {
+    $id = $user->id;
+    $user->getConnection()->afterCommit(function () use ($id, $action, $oldGroupId, $reset) {
+      if ($reset && ($current = User::find($id))) {
+        $this->recalculateNextResetAt($current);
+      }
+      NodeUserSyncJob::dispatch($id, $action, $oldGroupId);
+    });
   }
 
   /**
@@ -50,7 +53,6 @@ class UserObserver
    */
   private function recalculateNextResetAt(User $user): void
   {
-    $user->refresh();
     User::withoutEvents(function () use ($user) {
       $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
       $user->next_reset_at = $nextResetTime?->timestamp;

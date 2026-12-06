@@ -146,10 +146,11 @@ class LoginService
             return null;
         }
 
-        $code = Helper::guid();
-        $key = CacheKey::get('TEMP_TOKEN', $code);
-
-        Cache::put($key, $user->id, 60);
+        $session = $user->currentAccessToken();
+        if (!$session instanceof \Laravel\Sanctum\PersonalAccessToken || !AuthService::sessionValid($session)) {
+            return null;
+        }
+        $code = MailLinkService::issueLink($user, 60, $session->id);
 
         $redirect = $redirect ?: 'dashboard';
         $loginRedirect = '/#/login?verify=' . $code . '&redirect=' . rawurlencode($redirect);

@@ -66,10 +66,10 @@ class LoginServiceTest extends TestCase
         $lock->release();
         $this->assertTrue($this->service->resetPassword($user->email, '123456', 'later')[0]);
         $this->assertFalse($this->service->resetPassword($user->email, '123456', 'again')[0]);
-        Cache::put(CacheKey::get('TEMP_TOKEN', 'test-key'), $user->id, 60);
         $links = app(\App\Services\Auth\MailLinkService::class);
-        $this->assertSame($user->id, $links->handleTokenLogin('test-key'));
-        $this->assertNull($links->handleTokenLogin('test-key'));
+        $code = $links::issueLink($user->fresh(), 300);
+        $this->assertNotEmpty($links->handleTokenLogin($code)['auth_data']);
+        $this->assertNull($links->handleTokenLogin($code));
     }
 
     public function test_reset_password_uses_canonical_email_for_verification_code(): void

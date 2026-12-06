@@ -2,6 +2,7 @@
 
 namespace Plugin\AlipayF2f;
 
+use App\Services\GatewayReceiptService;
 use App\Services\Plugin\AbstractPlugin;
 use App\Contracts\PaymentInterface;
 use App\Exceptions\ApiException;
@@ -81,8 +82,17 @@ class Plugin extends AbstractPlugin implements PaymentInterface
 
     public function notify($params): array|bool
     {
-        if ($params['trade_status'] !== 'TRADE_SUCCESS')
+        $appId = (string) $this->getConfig('app_id');
+        if (!is_array($params) || ($params['trade_status'] ?? null) !== 'TRADE_SUCCESS'
+            || $appId === '' || ($params['app_id'] ?? null) !== $appId
+            || !is_string($params['sign'] ?? null) || empty($params['trade_no']) || empty($params['out_trade_no'])) {
             return false;
+        }
+        foreach ($params as $value) {
+            if (!is_scalar($value)) {
+                return false;
+            }
+        }
 
         $gateway = new AlipayF2F();
         $gateway->setAppId($this->getConfig('app_id'));
@@ -90,14 +100,16 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         $gateway->setAlipayPublicKey($this->getConfig('public_key'));
 
         try {
-            if ($gateway->verify($params)) {
-                return [
-                    'trade_no' => $params['out_trade_no'],
-                    'callback_no' => $params['trade_no']
-                ];
-            } else {
+            if (!$gateway->verify($params)) {
                 return false;
             }
+            $result = ['trade_no' => $params['out_trade_no'], 'callback_no' => $params['trade_no']];
+            $amount = GatewayReceiptService::cnyCents($params['total_amount'] ?? null);
+            if (!$amount) {
+                return $result + ['review_reason' => '支付宝回调缺少有效交易金额'];
+            }
+            // total_amount is the signed order total, not the merchant's actual receipt.
+            return $result + ['invoice_amount' => $amount];
         } catch (\Exception $e) {
             return false;
         }

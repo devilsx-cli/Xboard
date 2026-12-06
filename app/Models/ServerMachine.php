@@ -47,6 +47,13 @@ class ServerMachine extends Model
         return $this->hasMany(ServerMachineLoadHistory::class, 'machine_id');
     }
 
+    public static function authenticated(int $id, string $token): ?self
+    {
+        $machine = self::find($id);
+        // MySQL may use a case-insensitive collation for token columns.
+        return $machine && $token !== '' && hash_equals((string) $machine->token, $token) ? $machine : null;
+    }
+
     /**
      * 生成新的随机 Token
      */

@@ -61,12 +61,10 @@ class ServerV2
         $request->validate([
             'machine_id' => 'required|integer',
             'token' => 'required|string',
-            'node_id' => $isHandshake ? 'nullable|integer' : 'required|integer',
+            'node_id' => $isHandshake ? 'nullable|integer|min:1' : 'required|integer|min:1',
         ]);
 
-        $machine = ServerMachine::where('id', $request->input('machine_id'))
-            ->where('token', $request->input('token'))
-            ->first();
+        $machine = ServerMachine::authenticated((int) $request->input('machine_id'), $request->input('token'));
 
         if (!$machine) {
             throw new ApiException('Machine not found or invalid token', 401);

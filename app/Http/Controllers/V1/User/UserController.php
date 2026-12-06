@@ -68,20 +68,26 @@ class UserController extends Controller
         ) {
             return $this->fail([400, __('The old password is wrong')]);
         }
-        $user->password = password_hash($request->input('new_password'), PASSWORD_DEFAULT);
-        $user->password_algo = NULL;
-        $user->password_salt = NULL;
-        if (!$user->save()) {
+        $password = password_hash($request->input('new_password'), PASSWORD_DEFAULT);
+        $saved = DB::transaction(function () use ($user, $password) {
+            $current = User::lockForUpdate()->find($user->id);
+            if (!$current || $current->banned || $current->password !== $user->password) {
+                return false;
+            }
+            $current->password = $password;
+            $current->password_algo = null;
+            $current->password_salt = null;
+            if (!$current->save()) {
+                return false;
+            }
+            $sessionId = $user->currentAccessToken()?->id;
+            $current->tokens()->when($sessionId, fn ($q) => $q->where('id', '!=', $sessionId))->delete();
+            return true;
+        });
+        if (!$saved) {
             return $this->fail([400, __('Save failed')]);
         }
-        
-        $currentToken = $user->currentAccessToken();
-        if ($currentToken) {
-            $user->tokens()->where('id', '!=', $currentToken->id)->delete();
-        } else {
-            $user->tokens()->delete();
-        }
-        
+
         return $this->success(true);
     }
 

@@ -18,18 +18,22 @@ class NodeRegistry
 
     public static function add(int $nodeId, TcpConnection $conn): void
     {
-        if (isset(self::$connections[$nodeId]) && self::$connections[$nodeId] !== $conn) {
-            self::$connections[$nodeId]->close();
-        }
+        $previous = self::get($nodeId);
+        // close() can invoke onClose synchronously. Publish the new owner first.
         self::$connections[$nodeId] = $conn;
+        // A machine socket can still serve other nodes.
+        if ($previous && $previous !== $conn && empty($previous->machineId)) {
+            $previous->close();
+        }
     }
 
     public static function addMachine(int $machineId, TcpConnection $conn): void
     {
-        if (isset(self::$machineConnections[$machineId]) && self::$machineConnections[$machineId] !== $conn) {
-            self::$machineConnections[$machineId]->close();
-        }
+        $previous = self::getMachine($machineId);
         self::$machineConnections[$machineId] = $conn;
+        if ($previous && $previous !== $conn) {
+            $previous->close();
+        }
     }
 
     /**
@@ -84,8 +88,8 @@ class NodeRegistry
             'timestamp' => time(),
         ]);
 
-        $conn->send($payload);
-        return true;
+        // Workerman returns null for a buffered send and false for failure.
+        return $payload !== false && $conn->send($payload) !== false;
     }
 
     /**
@@ -106,9 +110,13 @@ class NodeRegistry
             self::remove($removedId, $conn);
         }
 
-        // Add newly assigned nodes (via add() to close any stale standalone connection)
+        // An unrelated membership update must not reclaim an unchanged node
+        // that has since authenticated on a different connection.
+        $existing = array_fill_keys($oldNodeIds, true);
         foreach ($newNodeIds as $nodeId) {
-            self::add($nodeId, $conn);
+            if (!isset($existing[$nodeId]) || !self::get($nodeId)) {
+                self::add($nodeId, $conn);
+            }
         }
 
         $conn->machineNodeIds = $newNodeIds;
@@ -127,8 +135,7 @@ class NodeRegistry
             'timestamp' => time(),
         ]);
 
-        $conn->send($payload);
-        return true;
+        return $payload !== false && $conn->send($payload) !== false;
     }
 
     /**

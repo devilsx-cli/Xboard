@@ -41,7 +41,7 @@ class AuthController extends Controller
 
         $params = $request->validate([
             'email' => 'required|email:strict|max:64',
-            'redirect' => 'nullable'
+            'redirect' => 'nullable|string'
         ]);
 
         [$success, $result] = $this->mailLinkService->handleMailLink(
@@ -107,27 +107,12 @@ class AuthController extends Controller
 
         // 处理通过验证码登录
         if ($verify = $request->input('verify')) {
-            $userId = $this->mailLinkService->handleTokenLogin($verify);
-
-            if (!$userId) {
-                return response()->json([
-                    'message' => __('Token error')
-                ], 400);
+            $data = is_string($verify) ? $this->mailLinkService->handleTokenLogin($verify) : null;
+            if (!$data) {
+                return response()->json(['message' => __('Token error')], 400);
             }
 
-            $user = \App\Models\User::find($userId);
-
-            if (!$user || $user->banned) {
-                return response()->json([
-                    'message' => __('User not found')
-                ], 400);
-            }
-
-            $authService = new AuthService($user);
-
-            return response()->json([
-                'data' => $authService->generateAuthData()
-            ]);
+            return response()->json(['data' => $data]);
         }
 
         return response()->json([

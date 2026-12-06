@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\UserGenerate;
 use App\Http\Requests\Admin\UserSendMail;
 use App\Http\Requests\Admin\UserUpdate;
 use App\Jobs\SendEmailJob;
+use App\Jobs\SyncBannedUsersJob;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\AuthService;
@@ -295,10 +296,6 @@ class UserController extends Controller
             $params['invite_user_id'] = $inviter?->id;
         }
 
-        if (isset($params['banned']) && (int) $params['banned'] === 1) {
-            $authService = new AuthService($user);
-            $authService->removeAllSessions();
-        }
         if (isset($params['balance'])) {
             $params['balance'] = $params['balance'] * 100;
         }
@@ -315,7 +312,14 @@ class UserController extends Controller
         ]);
 
         try {
-            $user->update($params);
+            DB::transaction(function () use ($user, $params) {
+                if (!$user->update($params)) {
+                    throw new \RuntimeException('User update rejected');
+                }
+                if (isset($params['password']) || !empty($params['banned'])) {
+                    (new AuthService($user))->removeAllSessions();
+                }
+            });
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '保存失败']);
@@ -701,17 +705,17 @@ class UserController extends Controller
         try {
             DB::transaction(function () use ($builder): void {
                 $ids = (clone $builder)->reorder()->lockForUpdate()->pluck('id');
-                $builder->update(['banned' => 1]);
                 foreach ($ids->chunk(500) as $chunk) {
+                    User::whereIn('id', $chunk)->update(['banned' => 1]);
                     \Laravel\Sanctum\PersonalAccessToken::where('tokenable_type', (new User())->getMorphClass())
                         ->whereIn('tokenable_id', $chunk)->delete();
+                    SyncBannedUsersJob::dispatch($chunk->values()->all())->afterCommit();
                 }
             });
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '处理失败']);
         }
-        // Full refresh not implemented.
         return $this->success(true);
     }
 

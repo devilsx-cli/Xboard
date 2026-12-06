@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Exceptions\ApiException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -17,12 +19,15 @@ class AuthService
 
     public function generateAuthData(): array
     {
-        // Create a new Sanctum token with device info
-        $token = $this->user->createToken(
-            Str::random(20), // token name (device identifier)
-            ['*'], // abilities
-            now()->addYear() // expiration
-        );
+        // Serialize issuance with password changes and bans, including an in-flight login.
+        $token = DB::transaction(function () {
+            $user = User::lockForUpdate()->find($this->user->id);
+            if (!$user || $user->banned || $user->password !== $this->user->password) {
+                throw new ApiException('请重新登录', 401);
+            }
+            $this->user = $user;
+            return $user->createToken(Str::random(20), ['*'], now()->addYear());
+        });
 
         // Format token: remove ID prefix and add Bearer
         $tokenParts = explode('|', $token->plainTextToken);
@@ -54,13 +59,22 @@ class AuthService
 
     public static function findUserByBearerToken(string $bearerToken): ?User
     {
-        $token = str_replace('Bearer ', '', $bearerToken);
-        
+        $token = preg_replace('/^Bearer\s+/i', '', trim($bearerToken));
         $accessToken = PersonalAccessToken::findToken($token);
-        
-        $tokenable = $accessToken?->tokenable;
-        
-        return $tokenable instanceof User ? $tokenable : null;
+        if (!self::sessionValid($accessToken)) {
+            return null;
+        }
+
+        $user = $accessToken->tokenable;
+        return $user instanceof User && !$user->banned ? $user->withAccessToken($accessToken) : null;
+    }
+
+    public static function sessionValid(?PersonalAccessToken $token): bool
+    {
+        $ttl = config('sanctum.expiration');
+        return $token !== null
+            && (!$ttl || $token->created_at?->gt(now()->subMinutes((int) $ttl)))
+            && (!$token->expires_at || $token->expires_at->isFuture());
     }
 
     /**

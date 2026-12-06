@@ -89,12 +89,17 @@ class NodeSyncService
         if (!$user->group_id)
             return;
 
+        // Match ServerService::getAvailableUsers, including legacy accounts assigned
+        // directly to a group without a plan. Evaluate once for all connected nodes.
+        $available = !$user->banned
+            && ($user->expired_at === null || $user->expired_at >= time())
+            && $user->getRemainingTraffic() > 0;
         $servers = Server::forGroup($user->group_id)->get();
         foreach ($servers as $server) {
             if (!self::isNodeOnline($server->id))
                 continue;
 
-            if ($user->isAvailable()) {
+            if ($available) {
                 self::push($server->id, 'sync.user.delta', [
                     'action' => 'add',
                     'users' => [
@@ -118,13 +123,13 @@ class NodeSyncService
     /**
      * Push user removal from a specific group's nodes
      */
-    public static function notifyUserRemovedFromGroup(int $userId, int $groupId): void
+    public static function notifyUserRemovedFromGroup(int $userId, int $groupId, ?int $currentGroupId = null): void
     {
         $servers = Server::forGroup($groupId)
             ->get();
 
         foreach ($servers as $server) {
-            if (!self::isNodeOnline($server->id))
+            if (($currentGroupId && in_array($currentGroupId, $server->group_ids ?? [])) || !self::isNodeOnline($server->id))
                 continue;
 
             self::push($server->id, 'sync.user.delta', [

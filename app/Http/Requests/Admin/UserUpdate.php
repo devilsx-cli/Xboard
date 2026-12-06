@@ -20,7 +20,7 @@ class UserUpdate extends FormRequest
             'id' => 'required|integer',
             'email' => 'email:strict|max:64',
             'invite_user_email' => 'sometimes|nullable|email:strict|max:64',
-            'password' => 'nullable|min:8',
+            'password' => 'nullable|string|min:8',
             'transfer_enable' => 'numeric',
             'expired_at' => 'nullable|integer',
             'banned' => 'bool',

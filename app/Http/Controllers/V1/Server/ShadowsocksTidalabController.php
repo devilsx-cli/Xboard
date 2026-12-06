@@ -6,7 +6,6 @@ use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\ServerShadowsocks;
 use App\Services\ServerService;
-use App\Services\UserService;
 use App\Utils\CacheKey;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -46,16 +45,7 @@ class ShadowsocksTidalabController extends Controller
     public function submit(Request $request)
     {
         $server = $request->attributes->get('node_info');
-        $data = json_decode(request()->getContent(), true);
-        Cache::put(CacheKey::get('SERVER_SHADOWSOCKS_ONLINE_USER', $server->id), count($data), 3600);
-        Cache::put(CacheKey::get('SERVER_SHADOWSOCKS_LAST_PUSH_AT', $server->id), time(), 3600);
-        $userService = new UserService();
-        $formatData = [];
-
-        foreach ($data as $item) {
-            $formatData[$item['user_id']] = [$item['u'], $item['d']];
-        }
-        $userService->trafficFetch($server, 'shadowsocks', $formatData);
+        ServerService::processTidalabTraffic($server, json_decode($request->getContent(), true));
 
         return response([
             'ret' => 1,

@@ -31,7 +31,7 @@ class NodeUserSyncJob implements ShouldQueue
 
         if ($this->action === 'updated' || $this->action === 'created') {
             if ($this->oldGroupId) {
-                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId);
+                NodeSyncService::notifyUserRemovedFromGroup($this->userId, $this->oldGroupId, $user?->group_id);
             }
             if ($user) {
                 NodeSyncService::notifyUserChanged($user);

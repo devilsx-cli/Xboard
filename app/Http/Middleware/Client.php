@@ -31,7 +31,7 @@ class Client
         }
 
         $user = User::where('token', $token)->first();
-        if (!$user) {
+        if (!$user || !hash_equals((string) $user->token, $token)) {
             throw new ApiException('token is error', 403);
         }
 

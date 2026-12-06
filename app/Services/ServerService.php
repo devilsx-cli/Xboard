@@ -11,6 +11,7 @@ use App\Utils\CacheKey;
 use App\Utils\Helper;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 class ServerService
 {
@@ -122,20 +123,43 @@ class ServerService
         return collect($routeIds)->unique()->map(fn($id) => $routes->get($id))->filter()->values();
     }
 
+    public static function processTidalabTraffic(Server $node, mixed $rows): void
+    {
+        if (!is_array($rows)) {
+            throw ValidationException::withMessages(['traffic' => 'Invalid traffic payload']);
+        }
+        $traffic = [];
+        foreach ($rows as $row) {
+            $id = $row['user_id'] ?? null;
+            if (!(is_int($id) || is_string($id)) || isset($traffic[$id])) {
+                throw ValidationException::withMessages(['traffic' => 'Missing or duplicate user ID']);
+            }
+            $traffic[$id] = [$row['u'] ?? null, $row['d'] ?? null];
+        }
+        self::processTraffic($node, $traffic);
+    }
+
     /**
      * 处理节点流量数据汇报
      */
     public static function processTraffic(Server $node, array $traffic, ?string $reportId = null): void
     {
-        $data = array_filter($traffic, fn ($item, $userId) =>
-            is_int($userId) && $userId > 0
-            && is_array($item) && count($item) === 2
-            && isset($item[0], $item[1]) && is_numeric($item[0]) && is_numeric($item[1]),
-            ARRAY_FILTER_USE_BOTH
-        );
-
-        if (empty($data)) {
-            return;
+        // Reject the whole batch before enqueuing or recording its report ID.
+        // Old clients may encode counters as decimal strings.
+        $data = [];
+        foreach ($traffic as $userId => $pair) {
+            if (!is_int($userId) || $userId <= 0 || !is_array($pair)
+                || count($pair) !== 2 || !isset($pair[0], $pair[1])) {
+                throw ValidationException::withMessages(['traffic' => 'Invalid traffic row']);
+            }
+            foreach ([$pair[0], $pair[1]] as $bytes) {
+                if (!(is_int($bytes) && $bytes >= 0)
+                    && !(is_string($bytes) && ctype_digit($bytes)
+                        && (string) (int) $bytes === (ltrim($bytes, '0') ?: '0'))) {
+                    throw ValidationException::withMessages(['traffic' => 'Invalid byte count']);
+                }
+            }
+            $data[$userId] = [(int) $pair[0], (int) $pair[1]];
         }
 
         $nodeType = strtoupper($node->type);
@@ -144,7 +168,9 @@ class ServerService
         Cache::put(CacheKey::get("SERVER_{$nodeType}_ONLINE_USER", $nodeId), count($data), 3600);
         Cache::put(CacheKey::get("SERVER_{$nodeType}_LAST_PUSH_AT", $nodeId), time(), 3600);
 
-        (new UserService())->trafficFetch($node, $node->type, $data, $reportId);
+        if ($data !== []) {
+            (new UserService())->trafficFetch($node, $node->type, $data, $reportId);
+        }
     }
 
     /**
@@ -409,13 +435,20 @@ class ServerService
      */
     public static function getServer($serverId, ?string $serverType = null): Server | null
     {
+        if ((!is_string($serverId) && !is_int($serverId)) || $serverId === '') {
+            return null;
+        }
+        $serverId = (string) $serverId;
         return Server::query()
             ->when($serverType, function ($query) use ($serverType) {
                 $query->where('type', Server::normalizeType($serverType));
             })
             ->where(function ($query) use ($serverId) {
-                $query->where('code', $serverId)
-                    ->orWhere('id', $serverId);
+                $query->where('code', $serverId);
+                // MySQL otherwise coerces a code such as "12abc" to numeric ID 12.
+                if (ctype_digit($serverId)) {
+                    $query->orWhere('id', $serverId);
+                }
             })
             ->orderByRaw('CASE WHEN code = ? THEN 0 ELSE 1 END', [$serverId])
             ->first();

@@ -84,20 +84,7 @@ class NodeEventHandlers
      */
     public static function handleDeviceRequest(TcpConnection $conn, int $nodeId, array $data = []): void
     {
-        $node = Server::find($nodeId);
-        if (!$node) return;
-
-        $users = ServerService::getAvailableUsers($node);
-        $userIds = $users->pluck('id')->toArray();
-
-        $service = app(DeviceStateService::class);
-        $devices = $service->getUsersDevices($userIds);
-
-        NodeRegistry::send($nodeId, 'sync.devices', [
-            'users' => $devices,
-        ]);
-
-        Log::debug("[WS] Node#{$nodeId} requested devices, sent " . count($devices) . " users");
+        self::pushDeviceStateToNode($nodeId, app(DeviceStateService::class));
     }
 
     /**
@@ -105,18 +92,26 @@ class NodeEventHandlers
      */
     public static function pushDeviceStateToNode(int $nodeId, DeviceStateService $service): void
     {
-        $node = Server::find($nodeId);
-        if (!$node) return;
+        try {
+            $node = Server::find($nodeId);
+            if (!$node) return;
 
-        $users = ServerService::getAvailableUsers($node);
-        $userIds = $users->pluck('id')->toArray();
-        $devices = $service->getUsersDevices($userIds);
+            $users = ServerService::getAvailableUsers($node);
+            $devices = $service->getUsersDevices($users->pluck('id')->all());
+            if (NodeRegistry::send($nodeId, 'sync.devices', ['users' => $devices])) {
+                Log::debug("[WS] Queued device state for node#{$nodeId}: " . count($devices) . " users");
+                return;
+            }
+        } catch (\Throwable $e) {
+            Log::warning("[WS] Device push failed for node#{$nodeId}", ['error' => $e::class]);
+        }
 
-        NodeRegistry::send($nodeId, 'sync.devices', [
-            'users' => $devices
-        ]);
-
-        Log::debug("[WS] Pushed device state to node#{$nodeId}: " . count($devices) . " users");
+        // Coalesce retries. Recheck permissions and rebuild the snapshot on the next tick.
+        try {
+            Redis::sadd('device:push_pending_nodes', $nodeId);
+        } catch (\Throwable $e) {
+            Log::warning("[WS] Cannot requeue node#{$nodeId}", ['error' => $e::class]);
+        }
     }
 
     /**
