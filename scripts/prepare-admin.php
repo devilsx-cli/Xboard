@@ -84,7 +84,7 @@ $changes = [
     'toolbar:Q.jsx(_6t,{table:m,refetch:h})' =>
         'toolbar:Q.jsxs("div",{children:[Q.jsx(_6t,{table:m,refetch:h}),Q.jsx(OperationsReceipts,{})]})',
     'Q.jsx($y,{control:o.control,name:"ticket_must_wait_reply"' =>
-        'Q.jsx(OperationsLimit,{form:o,name:"ticket_daily_limit",label:"每人 24 小时新建工单上限",help:"关闭后重新创建仍计数，0 表示不限。",integer:true}),Q.jsx($y,{control:o.control,name:"ticket_must_wait_reply"',
+        'Q.jsx(OperationsLimit,{form:o,name:"ticket_daily_limit",label:"每人 24 小时新建工单上限",help:"关闭后重新创建仍计数，0 表示不限。",integer:true}),Q.jsx(OperationsLimit,{form:o,name:"ticket_auto_close_days",label:"普通工单自动关闭天数",help:"0 表示关闭此功能。填 3 时，普通工单自最后更新满 72 小时自动关闭，无需客服先回复。每次更新重新计时，历史消息保留。提现工单和来源不明的旧工单由人工关闭。",integer:true}),Q.jsx($y,{control:o.control,name:"ticket_must_wait_reply"',
     'Q.jsx($y,{control:o.control,name:"invite_gen_limit"' =>
         'Q.jsx(OperationsLimit,{form:o,name:"commission_order_cap",label:"单笔佣金上限",help:"整单应返佣金超过此金额时取消该笔返利，0 表示不限。"}),Q.jsx(OperationsLimit,{form:o,name:"commission_buyer_cap",label:"每位被邀请用户累计返佣上限",help:"按买家汇总各级历史已结算佣金，最后一笔最多返还剩余额度。0 表示不限。"}),Q.jsx($y,{control:o.control,name:"invite_gen_limit"',
 ];

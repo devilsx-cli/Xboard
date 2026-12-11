@@ -1,12 +1,14 @@
-# aaPanel 伪静态与反向代理
+# aaPanel 伪静态与 WebSocket
 
-[返回首页](../../README.md) · [全新安装](install.md) · [站点迁移](aapanel-migration.md)
+[全新安装](install.md) · [迁移教程](aapanel-migration.md) · [返回首页](../../README.md)
 
-适用于 Nginx 和 Xboard Docker 部署在同一台服务器的站点。沿用原生 PHP 部署的站点请保留原来的访问方式。
+在 **网站 → 对应站点 → 设置 → 伪静态（URL rewrite）** 编辑 Nginx 规则。先备份现有配置，按部署方式选择一段。同一站点不要重复创建根路径代理。
 
-## 填写规则
+<a id="docker"></a>
 
-进入 **aaPanel → 网站 → 对应站点 → 设置 → 伪静态（URL rewrite）**，将下面整段粘贴到新站点的规则框中并保存。此处填写的是 Nginx 反向代理规则，已包含 WebSocket 转发。
+## Docker 部署
+
+标准镜像由本机 `7001` 同时处理面板和 `/ws`。新站可直接粘贴下面整段。自定义监听端口时替换 `7001`。
 
 ```nginx
 location ^~ / {
@@ -24,18 +26,31 @@ location ^~ / {
 }
 ```
 
+<a id="native"></a>
+
+## 原生 PHP / Octane 部署
+
+原有网站和 API 规则保持不变。启用 WS 时，在接收节点连接的站点中增加下面的规则。已有同路径规则时修改原规则。默认 WS 服务监听本机 `8076`。
+
+```nginx
+location = /ws {
+    proxy_pass http://127.0.0.1:8076;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+}
+```
+
+默认握手路径为 `/ws`。只匹配 `/ws/` 会漏掉 `/ws`。如果原站自定义了路径，按实际地址保留匹配和转发。多个域名分别接收节点连接时，逐个核对对应站点。
+
 ## 保存后检查
 
-- **只配置一次。** 已填写上述规则，就无需在「反向代理」菜单再添加 `/`。若提示 `duplicate location "/"`，检查站点配置和已有代理，根路径只保留一份。
-- 面板和 `/ws` 共用 `7001` 入口。
-- 保留证书验证规则。使用 HTTP 文件验证时，检查 `/.well-known/acme-challenge/` 仍能访问验证文件，避免影响自动续签。必要时为该路径保留更具体的匹配规则，或使用 DNS 验证。
-
-若站点已有自定义规则，先备份再合并。出现 502 时，在部署目录执行 `docker compose ps` 和 `docker compose logs --tail=100 xboard`，核对容器状态和本机监听端口。自定义端口请同步修改 `proxy_pass`。
-
-## 使用 CDN 时如何获取访客真实 IP
-
-如果工单通知显示的是 CDN 地址，在接收 CDN 请求的 Nginx 上配置真实 IP。只信任服务商公布的出口网段，按服务商说明读取访客地址，再通过上面的代理规则转发。使用 Cloudflare 可参考[访客 IP 配置](https://developers.cloudflare.com/support/troubleshooting/restoring-visitor-ips/)。
-
-如果公网代理直接连接容器内的 Caddy，还需核对 Compose 中的 `CADDY_TRUSTED_PROXIES` 和 `.env` 中的 `TRUSTED_PROXY_CIDRS`。只添加实际经过的可信代理网段。
-
-[返回安装教程](install.md) · [返回迁移教程](aapanel-migration.md) · [返回首页](../../README.md)
+- 在 aaPanel 检查并重载 Nginx。确认后台、订阅和证书续签正常。使用 HTTP 验证证书时保留 `/.well-known/acme-challenge/` 的文件访问规则。
+- 已启用 WS 时，检查节点重连和心跳。握手成功通常返回 `101`。出现 `502` 时检查对应服务和监听端口。
+- 使用 CDN 时开启 WebSocket 转发。需要获取访客真实 IP 时，只信任 CDN 公布的出口网段，按服务商说明在入口还原地址，并核对面板的可信代理设置。

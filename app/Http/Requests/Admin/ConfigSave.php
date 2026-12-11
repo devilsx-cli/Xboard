@@ -17,6 +17,7 @@ class ConfigSave extends FormRequest
         'commission_order_cap' => 'nullable|numeric|min:0|max:21474836.47|decimal:0,2',
         'commission_buyer_cap' => 'nullable|numeric|min:0|max:21474836.47|decimal:0,2',
         'ticket_daily_limit' => 'integer|min:0|max:1000',
+        'ticket_auto_close_days' => 'integer|min:0|max:1000',
         'commission_withdraw_limit' => 'nullable|numeric',
         'commission_withdraw_method' => 'nullable|array',
         'withdraw_close_enable' => '',

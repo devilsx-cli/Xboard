@@ -27,6 +27,11 @@ class Ticket extends Model
     protected $table = 'v2_ticket';
     protected $dateFormat = 'U';
     protected $guarded = ['id'];
+    protected $hidden = ['ticket_source'];
+
+    // Only explicitly identified support tickets are eligible for automatic closure.
+    const SOURCE_SUPPORT = 'support';
+    const SOURCE_WITHDRAWAL = 'withdrawal';
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp'

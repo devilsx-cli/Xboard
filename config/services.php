@@ -2,6 +2,11 @@
 
 return [
 
+    'mgate' => [
+        // Opt in only when the merchant guarantees success-only signed notifications.
+        'success_only_payment_id' => env('MGATE_SUCCESS_ONLY_PAYMENT_ID'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

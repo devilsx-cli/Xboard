@@ -6,7 +6,7 @@
 
 以下从一台全新的 **Debian 12 或 13** 服务器开始，使用 aaPanel、Nginx、MySQL 和 Docker。更高版本请先确认 [aaPanel](https://www.aapanel.com/new/download.html) 和 [Docker](https://docs.docker.com/engine/install/debian/) 均已支持。
 
-准备一个解析到服务器的域名。通过 SSH 以 `root` 登录，以下命令无需 `sudo`。每一步成功后再继续。
+准备一个解析到服务器的域名。通过 SSH 以 `root` 登录，在 **Linux 服务器的 Bash 终端**执行命令。每一步成功后再继续。
 
 ## 1. 安装 aaPanel
 
@@ -21,9 +21,11 @@ apt-get update &&
 
 在云服务器安全组和系统防火墙中保留 SSH，开放网站端口 `80`、`443`。aaPanel 管理端口按安装结果放行，建议仅允许自己的管理 IP。禁止公网直连 MySQL 和面板内部端口 `7001`、`7002`、`8076`。放行后用浏览器打开上一步的完整地址登录 aaPanel。
 
+<a id="docker"></a>
+
 ## 2. 安装 Docker 和 Compose
 
-回到 SSH 终端，复制整段执行。命令使用 Docker 官方软件源，自动识别 Debian 版本。安装完成后无需在 aaPanel 再装 Docker。
+回到 SSH 终端，复制整段执行。命令使用 Docker 官方软件源，自动识别 Debian 版本。已安装 Docker 且 `docker compose version` 可用时跳过本步。
 
 ```bash
 (
@@ -53,7 +55,7 @@ EOF
 ## 3. 在 aaPanel 创建网站和数据库
 
 1. 在「软件商店」安装 **Nginx** 和 **MySQL**。Xboard 容器已包含 PHP 和 Redis，无需单独安装。
-2. 进入「网站 → 添加站点」，填写域名，PHP 版本选「纯静态」，数据库选 MySQL。保存数据库名、用户名和密码，数据库仅授权本机访问。
+2. 进入「网站 → 添加站点」，填写域名，PHP 版本选「纯静态」，创建独立的空 MySQL 数据库，字符集选 `utf8mb4`。保存数据库名、用户名和密码，数据库仅授权本机访问。
 3. 记下 aaPanel 创建的网站目录，通常为 `/www/wwwroot/站点名称`。在该目录下新建空文件夹 `web`，到「站点设置 → 网站目录」将**运行目录**设为 `/web`。这样数据库密码和部署文件都在公开目录之外。
 4. 在站点「SSL」中申请或配置证书，确认 HTTPS 可用。
 
@@ -68,6 +70,7 @@ EOF
 ```bash
 cd "/www/wwwroot/站点名称" &&
   test -d web && test ! -e compose.yaml && test ! -e .env &&
+  test ! -e compose.yml && test ! -e docker-compose.yml && test ! -e docker-compose.yaml &&
   curl -fsSL https://raw.githubusercontent.com/devilsx-cli/Xboard/master/compose.host.sample.yaml -o compose.yaml &&
   install -m 600 /dev/null .env
 ```
@@ -96,6 +99,7 @@ name: mypanel
 ```bash
 cd "/www/wwwroot/站点名称" &&
   test -s compose.yaml && test -f .env && test ! -s .env &&
+  docker compose config --quiet &&
   docker compose pull xboard &&
   docker compose run --rm -it xboard php artisan xboard:install
 ```
@@ -108,7 +112,7 @@ cd "/www/wwwroot/站点名称" &&
 | Redis | 使用容器内置 Redis，若未询问则跳过 |
 | 管理员邮箱 | 填写用于登录 Xboard 的邮箱 |
 
-安装成功后保存 **Xboard 后台路径、管理员邮箱和密码**，再启动服务。若向导报错，先处理错误。
+安装成功后保存 **Xboard 后台路径、管理员邮箱和密码**，再启动服务。若提示数据库已有表，请核对库名。不要清空数据库或删除已有配置重试。
 
 ```bash
 cd "/www/wwwroot/站点名称" &&
@@ -119,7 +123,7 @@ cd "/www/wwwroot/站点名称" &&
 
 ## 5. 配置反向代理并登录
 
-1. 打开[aaPanel 伪静态规则](proxy.md)，将整段配置粘贴到对应站点并保存。面板和 WebSocket 共用一个入口。
+1. 打开[Docker 伪静态规则](proxy.md#docker)，只复制 Docker 对应的配置到本站并保存。面板和 WebSocket 共用一个入口。
 2. 访问 `https://你的域名/安装时生成的后台路径`，使用第 4 步的管理员信息登录，修改初始密码。
 3. 保存实际部署目录和实例名称。以后在原目录执行[日常更新](update.md)。
 

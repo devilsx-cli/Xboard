@@ -7,45 +7,29 @@ use Illuminate\Console\Command;
 
 class CheckTicket extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
     protected $signature = 'check:ticket';
+    protected $description = '按最后更新时间关闭到期的普通工单';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = '工单检查任务';
-
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
+    public function handle(): int
     {
-        parent::__construct();
-    }
+        $days = filter_var(admin_setting('ticket_auto_close_days', 0), FILTER_VALIDATE_INT);
+        if (!$days || $days < 1 || $days > 1000) {
+            return self::SUCCESS;
+        }
 
-    /**
-     * Execute the console command.
-     *
-     * @return mixed
-     */
-    public function handle()
-    {
-        Ticket::where('status', 0)
-            ->where('updated_at', '<=', time() - 24 * 3600)
-            ->where('reply_status', Ticket::REPLY_STATUS_REPLIED)
-            ->lazyById(200)
-            ->each(function ($ticket) {
-                if ($ticket->user_id === $ticket->last_reply_user_id) return;
-                $ticket->status = Ticket::STATUS_CLOSED;
-                $ticket->save();
-            });
+        $cutoff = now()->timestamp - $days * 86400;
+        $eligible = Ticket::query()
+            ->where('ticket_source', Ticket::SOURCE_SUPPORT)
+            ->where('status', Ticket::STATUS_OPENING)
+            ->where('updated_at', '<=', $cutoff);
+
+        // Recheck all predicates in the UPDATE. Replies lock the same ticket row.
+        // Limit work per minute even when a site enables this with a large backlog.
+        $ids = (clone $eligible)->orderBy('updated_at')->orderBy('id')->limit(200)->pluck('id');
+        if ($ids->isNotEmpty()) {
+            $eligible->whereKey($ids->all())->update(['status' => Ticket::STATUS_CLOSED]);
+        }
+
+        return self::SUCCESS;
     }
 }

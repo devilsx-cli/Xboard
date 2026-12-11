@@ -128,18 +128,37 @@ redis_reachable() {
     esac
 }
 
-if [ ! -s /www/.env ] || ! grep -qE '^INSTALLED=(1|true)$' /www/.env || echo " $* " | grep -q ' xboard:install '; then
+installed=false
+if [ -s /www/.env ]; then
+    installed=$(php -r '
+        require "/www/vendor/autoload.php";
+        try {
+            $env = Dotenv\Dotenv::parse(file_get_contents("/www/.env"));
+        } catch (Throwable $e) {
+            fwrite(STDERR, "[entrypoint] Cannot parse /www/.env. Check its syntax.\n");
+            exit(1);
+        }
+        echo filter_var($env["INSTALLED"] ?? false, FILTER_VALIDATE_BOOLEAN) ? "true" : "false";
+    ')
+fi
+
+if [ "$installed" != true ] || echo " $* " | grep -q ' xboard:install '; then
     echo "[entrypoint] Skipping xboard:update (not yet installed or running xboard:install)."
 else
+    status=0
     if redis_reachable; then
         echo "[entrypoint] Running xboard:update (redis reachable, real drivers)..."
-        php /www/artisan xboard:update --no-interaction || \
-            echo "[entrypoint] WARNING: xboard:update failed; continuing so supervisor can boot anyway." >&2
+        php /www/artisan xboard:update --no-interaction || status=$?
     else
         echo "[entrypoint] Running xboard:update (redis not yet up, using array/sync drivers)..."
         CACHE_DRIVER=array QUEUE_CONNECTION=sync SESSION_DRIVER=array \
-            php /www/artisan xboard:update --no-interaction || \
-            echo "[entrypoint] WARNING: xboard:update failed; continuing so supervisor can boot anyway." >&2
+            php /www/artisan xboard:update --no-interaction || status=$?
+    fi
+    if [ "$status" -eq 20 ]; then
+        echo "[entrypoint] Database migration failed. Check the database and migration logs before restarting." >&2
+        exit 20
+    elif [ "$status" -ne 0 ]; then
+        echo "[entrypoint] WARNING: xboard:update failed (exit $status); check the logs and migration status." >&2
     fi
 fi
 

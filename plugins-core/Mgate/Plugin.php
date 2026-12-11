@@ -48,7 +48,7 @@ class Plugin extends AbstractPlugin implements PaymentInterface
             'mgate_paid_status_field' => [
                 'label' => '已签名的支付状态字段',
                 'type' => 'string',
-                'description' => '按商户网关文档填写，如 trade_status。未配置时回调进入人工复核。'
+                'description' => '按网关文档填写，如 trade_status。未配置时默认人工复核。仅限已单独启用成功通知兼容模式的渠道可同时留空两项。'
             ],
             'mgate_paid_status_value' => [
                 'label' => '已结算状态值',
@@ -151,15 +151,53 @@ class Plugin extends AbstractPlugin implements PaymentInterface
         }
         $field = trim((string) $this->getConfig('mgate_paid_status_field'));
         $paid = trim((string) $this->getConfig('mgate_paid_status_value'));
-        if ($field === '' || $paid === '') {
-            $result['review_reason'] = 'MGate 缺少可核对的已签名结算状态';
-            return $result;
-        }
-        if (!array_key_exists($field, $params)) {
-            return false;
-        }
-        if ((string) $params[$field] !== $paid) {
-            return ['ignored' => true];
+        // Some original MGate merchants receive signed notifications only on success.
+        // Enable that contract explicitly for one payment channel. Keep strict mode elsewhere.
+        $legacyId = (string) config('services.mgate.success_only_payment_id');
+        $legacy = $field === '' && $paid === '' && ctype_digit($legacyId)
+            && (int) $legacyId > 0 && $legacyId === (string) $this->getConfig('id');
+        if ($legacy) {
+            foreach ($params as $key => $value) {
+                $key = strtolower((string) $key);
+                if (preg_match('/refund|chargeback|reversal/', $key)) {
+                    return $result + ['review_reason' => 'MGate 通知含退款或撤销信息，请核对网关'];
+                }
+                if (!preg_match('/status|state|paid|success|result/', $key)) {
+                    continue;
+                }
+                $state = strtolower(trim((string) $value));
+                if (in_array($state, ['pending', 'unpaid', 'waiting', 'failed', 'cancelled', 'canceled', 'expired', 'closed', 'false'], true)) {
+                    return ['ignored' => true];
+                }
+                if (!in_array($state, ['paid', 'settled', 'trade_success', 'trade_finished', 'success', 'succeeded', 'completed'], true)) {
+                    return $result + ['review_reason' => 'MGate 回调包含未确认的支付状态，请核对网关'];
+                }
+            }
+            $currency = strtoupper(trim((string) $this->getConfig('mgate_source_currency')) ?: 'CNY');
+            foreach (['source_currency', 'currency'] as $key) {
+                if (isset($params[$key]) && strtoupper(trim((string) $params[$key])) !== $currency) {
+                    return $result + ['review_reason' => 'MGate 账单币种不符'];
+                }
+            }
+            // The original callback may contain only the two signed trade numbers.
+            // Never invent a paid amount. Cancelled orders stay subject to manual review.
+            if (!array_key_exists('total_amount', $params)) {
+                if (array_intersect(['amount', 'money', 'paid_amount', 'total_fee'], array_keys($params))) {
+                    return $result + ['review_reason' => 'MGate 金额字段无法按账单金额核对'];
+                }
+                return $result;
+            }
+        } else {
+            if ($field === '' || $paid === '') {
+                $result['review_reason'] = 'MGate 缺少可核对的已签名结算状态';
+                return $result;
+            }
+            if (!array_key_exists($field, $params)) {
+                return false;
+            }
+            if ((string) $params[$field] !== $paid) {
+                return ['ignored' => true];
+            }
         }
 
         // Match the signed invoice total in the same minor units used by pay().

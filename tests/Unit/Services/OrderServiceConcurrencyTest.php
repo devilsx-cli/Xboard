@@ -23,6 +23,72 @@ class OrderServiceConcurrencyTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mgate_success_only_channel_through_real_callback_route(): void
+    {
+        $plugins = app(\App\Services\Plugin\PluginManager::class);
+        if (!\App\Models\Plugin::where('code', 'mgate')->exists()) {
+            $plugins->install('mgate');
+        }
+        $plugins->enable('mgate');
+        $channel = \App\Models\Payment::create([
+            'name' => 'Fixture', 'payment' => 'MGate', 'enable' => 1,
+            'uuid' => \App\Utils\Helper::guid(),
+            'config' => ['mgate_app_id' => 'merchant', 'mgate_app_secret' => 'fixture-secret'],
+        ]);
+        config(['services.mgate.success_only_payment_id' => (string) $channel->id]);
+        $url = '/api/v1/guest/payment/notify/MGate/' . $channel->uuid;
+        $sign = static function (array $params): array {
+            ksort($params);
+            return $params + ['sign' => md5(http_build_query($params) . 'fixture-secret')];
+        };
+        $plan = $this->makePlan();
+        $buyer = $this->makeUser(['plan_id' => $plan->id, 'expired_at' => time() + 86400]);
+        $create = fn () => $this->makeOrder($buyer, $plan, [
+            'type' => Order::TYPE_RENEWAL, 'payment_id' => $channel->id, 'total_amount' => 1698,
+        ]);
+        $order = $create();
+        $expiry = $buyer->expired_at;
+        $payload = ['out_trade_no' => $order->trade_no, 'trade_no' => 'one'];
+        $this->post($url, $payload + ['sign' => 'bad'])->assertStatus(422);
+        $this->post($url, $sign($payload + ['app_id' => 'wrong']))->assertStatus(422);
+        $this->post($url, $sign($payload + ['status' => 'pending']))->assertOk();
+        $this->assertDatabaseCount('v2_payment_receipt', 0);
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+
+        $this->post($url, $sign($payload))->assertOk()->assertContent('success');
+        $this->assertSame(Order::STATUS_COMPLETED, $order->fresh()->status);
+        $after = $buyer->fresh()->expired_at;
+        $this->assertGreaterThan($expiry, $after);
+        $this->post($url, $sign($payload))->assertOk()->assertContent('success');
+        $this->assertEquals($after, $buyer->fresh()->expired_at);
+        $this->assertDatabaseCount('v2_payment_receipt', 1);
+        $this->assertDatabaseHas('v2_payment_receipt', ['order_id' => $order->id, 'amount' => null]);
+
+        foreach ([
+            'amount-ok' => [['total_amount' => '1698', 'source_currency' => 'CNY'], 'applied'],
+            'amount-off' => [['total_amount' => '1697'], 'review'],
+            'bad-currency' => [['source_currency' => 'USD'], 'review'],
+            'unknown-state' => [['status' => 'ambiguous'], 'review'],
+            'refund' => [['refund_status' => 'success'], 'review'],
+            'other-amount' => [['amount' => '1'], 'review'],
+            'cancelled' => [[], 'review'],
+        ] as $code => [$extra, $state]) {
+            $next = $create();
+            if ($code === 'cancelled') {
+                $this->assertTrue((new OrderService($next))->cancel());
+            }
+            $event = $sign(['trade_no' => $code, 'out_trade_no' => $next->trade_no] + $extra);
+            $this->post($url, $event)->assertOk()->assertContent('success');
+            $this->assertDatabaseHas('v2_payment_receipt', ['order_id' => $next->id, 'state' => $state]);
+            $expected = $state === 'applied' ? Order::STATUS_COMPLETED : Order::STATUS_PENDING;
+            $this->assertSame($code === 'cancelled' ? Order::STATUS_CANCELLED : $expected, $next->fresh()->status);
+        }
+
+        $plugin = new \Plugin\Mgate\Plugin('Mgate');
+        $plugin->setConfig(['id' => $channel->id + 1, 'mgate_app_secret' => 'fixture-secret']);
+        $this->assertArrayHasKey('review_reason', $plugin->notify($sign($payload)));
+    }
+
     public function test_cancel_only_refunds_once_when_called_with_stale_order_models(): void
     {
         $user = $this->makeUser(['balance' => 0]);

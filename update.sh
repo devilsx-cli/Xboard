@@ -1,36 +1,30 @@
-#!/bin/bash
+#!/bin/sh
+# Run from the existing Linux installation as the site owner.
+set -eu
 
-if [ ! -d ".git" ]; then
-  echo "Please deploy using Git."
-  exit 1
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+
+[ -f artisan ] && [ -f composer.lock ] && [ -s .env ] ||
+    fail '请在已安装的 Xboard 目录执行，并检查原站 .env。'
+command -v git >/dev/null 2>&1 || fail '请先安装 Git。'
+command -v php >/dev/null 2>&1 || fail '请先配置 PHP CLI。'
+
+# aaPanel commonly owns the checkout as www, even when the terminal is root.
+if [ "$(id -u)" = 0 ] && [ -d .git ] && [ "$(stat -c %U .git)" = www ]; then
+    exec runuser -u www -- env PATH="$PATH" sh ./update.sh
 fi
 
-if ! command -v git &> /dev/null; then
-    echo "Git is not installed! Please install git and try again."
-    exit 1
-fi
-
-repo_root="$(pwd)"
-
-add_safe_directory() {
-  local dir="$1"
-
-  git config --global --get-all safe.directory | grep -Fx "$dir" > /dev/null ||     git config --global --add safe.directory "$dir"
-}
-
-add_safe_directory "$repo_root"
-add_safe_directory "$repo_root/public/assets/admin"
-
-git fetch --all && git reset --hard origin/master && git pull origin master || exit 1
-wget https://github.com/composer/composer/releases/latest/download/composer.phar -O composer.phar || exit 1
-php composer.phar install --no-interaction || exit 1
-git submodule update --init --recursive --force && php scripts/prepare-admin.php || exit 1
-php artisan xboard:update || exit 1
-
-if [ -f "/etc/init.d/bt" ] || [ -f "/.dockerenv" ]; then
-  chown -R www:www $(pwd);
-fi
-
-if [ -d ".docker/.data" ]; then
-  chmod -R 777 .docker/.data
+prefix=$(git rev-parse --show-prefix) || fail '请检查仓库目录和执行账号。'
+[ -z "$prefix" ] || fail '请进入 Xboard 仓库根目录执行。'
+[ "$(git branch --show-current)" = master ] || fail '当前分支不是 master，请先核对更新来源。'
+git diff --quiet --ignore-submodules=untracked HEAD -- ||
+    fail '发现本地源码或后台改动。请用 git status 核对并保留修改后再更新。'
+git fetch origin master
+git merge-base --is-ancestor HEAD FETCH_HEAD ||
+    fail '当前版本无法快进到目标版本。请核对提交历史，原有代码已保留。'
+git merge --ff-only FETCH_HEAD
+sh scripts/install-dependencies.sh
+php artisan xboard:update
+if [ "$(id -u)" = 0 ] && [ -e /etc/init.d/bt ]; then
+    chown -R www:www storage bootstrap/cache plugins
 fi

@@ -37,6 +37,7 @@ jobs:
       - run: touch database/release-tests.sqlite
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: vendor/bin/phpunit --no-configuration --do-not-cache-result tests
+      - run: sh tests/deployment.sh
 
   build:
     needs: test

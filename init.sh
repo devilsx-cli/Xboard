@@ -1,15 +1,17 @@
-#!/bin/bash
+#!/bin/sh
+set -eu
 
-rm -rf composer.phar
-wget https://github.com/composer/composer/releases/latest/download/composer.phar -O composer.phar || exit 1
-php composer.phar install -vvv || exit 1
-git submodule update --init --recursive --force && php scripts/prepare-admin.php || exit 1
-php artisan xboard:install || exit 1
-
-if [ -f "/etc/init.d/bt" ] || [ -f "/.dockerenv" ]; then
-  chown -R www:www $(pwd);
+[ -f artisan ] && [ -f composer.lock ] || { echo '请进入 Xboard 目录执行。' >&2; exit 1; }
+if [ -s .env ]; then
+    echo '站点已有配置，请先检查安装状态。已有站点请使用迁移或更新流程。' >&2
+    exit 1
 fi
-
-if [ -d ".docker/.data" ]; then
-  chmod -R 777 .docker/.data
+if [ "$(id -u)" = 0 ] && [ -d .git ] && [ "$(stat -c %U .git)" = www ]; then
+    exec runuser -u www -- env PATH="$PATH" sh ./init.sh
+fi
+sh scripts/install-dependencies.sh
+php artisan xboard:install
+if [ "$(id -u)" = 0 ] && [ -e /etc/init.d/bt ]; then
+    chown www:www .env
+    chown -R www:www storage bootstrap/cache plugins .docker/.data
 fi

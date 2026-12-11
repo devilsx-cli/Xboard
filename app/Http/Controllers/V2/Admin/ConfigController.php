@@ -120,6 +120,7 @@ class ConfigController extends Controller
                 'currency_symbol' => admin_setting('currency_symbol', '¥'),
                 'ticket_must_wait_reply' => (bool) admin_setting('ticket_must_wait_reply', 0),
                 'ticket_daily_limit' => (int) admin_setting('ticket_daily_limit', 3),
+                'ticket_auto_close_days' => (int) admin_setting('ticket_auto_close_days', 0),
             ],
             'subscribe' => [
                 'plan_change_enable' => (bool) admin_setting('plan_change_enable', 1),

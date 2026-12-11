@@ -17,23 +17,38 @@ class TicketService
     {
         try {
             DB::beginTransaction();
+            $current = Ticket::whereKey($ticket->id)->lockForUpdate()->first();
+            if (!$current || (int) $current->status !== Ticket::STATUS_OPENING) {
+                DB::rollBack();
+                return false;
+            }
+            $ticket->setRawAttributes($current->getAttributes(), true);
+            $isAdmin = (int) $userId !== (int) $ticket->user_id;
+            if (!$isAdmin && (int) admin_setting('ticket_must_wait_reply', 0)
+                && (int) $ticket->messages()->latest('id')->value('user_id') === (int) $userId) {
+                throw new ApiException(__('Please wait for the technical enginneer to reply'));
+            }
             $ticketMessage = TicketMessage::create([
                 'user_id' => $userId,
                 'ticket_id' => $ticket->id,
                 'message' => $message
             ]);
-            $isAdmin = $userId !== $ticket->user_id;
             $ticket->reply_status = $isAdmin
                 ? Ticket::REPLY_STATUS_REPLIED
                 : Ticket::REPLY_STATUS_WAITING;
             $ticket->last_reply_user_id = $userId;
+            $ticket->updated_at = now()->timestamp;
             if (!$ticketMessage || !$ticket->save()) {
                 throw new \Exception();
             }
             DB::commit();
             return $ticketMessage;
-        } catch (\Exception $e) {
-            DB::rollback();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            if ($e instanceof ApiException) {
+                throw $e;
+            }
+            logger()->error('Ticket reply failed', ['exception' => get_class($e), 'code' => $e->getCode()]);
             return false;
         }
     }
@@ -52,9 +67,9 @@ class TicketService
         $this->sendEmailNotify($ticket, $ticketMessage);
     }
 
-    public function createTicket($userId, $subject, $level, $message)
+    public function createTicket($userId, $subject, $level, $message, ?string $source = null)
     {
-        return DB::transaction(function () use ($userId, $subject, $level, $message) {
+        return DB::transaction(function () use ($userId, $subject, $level, $message, $source) {
             User::whereKey($userId)->lockForUpdate()->firstOrFail();
             $tickets = Ticket::where('user_id', $userId);
             if ((clone $tickets)->where('status', Ticket::STATUS_OPENING)->exists()) {
@@ -67,6 +82,7 @@ class TicketService
             $ticket = Ticket::create([
                 'user_id' => $userId,
                 'subject' => $subject,
+                'ticket_source' => $source,
                 'level' => $level,
                 'reply_status' => Ticket::REPLY_STATUS_WAITING,
                 'last_reply_user_id' => $userId,

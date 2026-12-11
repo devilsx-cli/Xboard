@@ -1,118 +1,89 @@
-# 已有站点迁入维护版
+# 从原版 Xboard 迁入增强版
 
 [返回首页](../../README.md) · [全新安装](install.md) · [日常更新](update.md)
 
-迁移只做一次。保留原数据库、`.env`、`APP_KEY`、域名和订阅链接。可以先更新面板，验证原节点，再决定是否升级节点端。
+在原 Linux 服务器上操作。把 `站点名称` 换成 aaPanel 中的实际目录名。**只选下面一种方式，迁移只做一次。** 域名、数据库、用户订阅和节点配置均可沿用。
 
-| 当前部署 | 选择一种方式 |
+| 现在怎么运行 | 怎么迁移 |
 | --- | --- |
-| 已用 Docker | [在原目录更换镜像](#image) |
-| aaPanel 原生 | [保留原生部署](#native) |
-| aaPanel 原生，想改用 Docker | [切换到 Docker](#docker) |
-
-适用于同机 MySQL、未改源码和表结构的 Xboard。正式切换前请用副本验证。较老版本、自定义插件或迁移记录不一致时，先看[兼容性说明](aapanel-migration-details.md#compatibility)。
-
-<a id="image"></a>
-
-## Docker 站点更换镜像
-
-1. **备份。** 记录当前镜像版本，备份数据库、Redis、`.env`、Compose 配置及挂载文件。正式切换前暂停写入，等队列处理完成并做最终备份。
-2. **更换镜像。** 在原 Compose 文件中替换 Xboard 的 `image`。若镜像由 `.env` 指定，只改对应变量。保留原项目名、端口和挂载。分开运行的面板、队列和 WebSocket 服务一起更换 Xboard 镜像。
-
-   ```yaml
-   image: ghcr.io/devilsx-cli/xboard:latest
-   ```
-
-3. **启动并检查。** 在原目录执行 [Docker 更新命令](update.md)。核对原账号、订单和订阅，确认节点上报、队列及计划任务正常后恢复访问。
-
-保留现有目录和实例名称。无需重新下载部署模板或运行安装向导。后续直接按[日常更新](update.md)操作。
+| aaPanel 原生 PHP / Octane | [原目录切换源码](#native)，继续使用原守护进程 |
+| aaPanel + Docker | [原目录更换镜像](#image)，继续使用原实例 |
+| 原生部署，想改用容器 | [原生转 Docker](#docker) |
 
 <a id="prepare"></a>
 
-## 原生站点迁移前的备份
-
-1. 在 aaPanel 暂停站点写入及计划任务。等队列处理完，停止本面板的 Horizon、Octane 和 WS 守护进程。记录待处理的付款和节点上报。
-2. 备份数据库、Redis、站点配置和完整网站目录，包含隐藏的 `.env` 和 `.git`。确认备份能恢复。**保留原数据库和 APP_KEY，不运行全新安装。**
-
-下方命令均在原网站目录（通常为 `/www/wwwroot/站点名称`）执行，与平时更新使用同一账号。遇到报错先停止。
+**切换前**，先备份数据库、站点目录（含 `.env`）、Redis 和站点配置，确认可以恢复。安排短暂维护，暂停写入和定时任务，等队列处理完再做最终备份。保留原 `APP_KEY`，已有站点不要运行安装向导。定制支付、主题或源码请先看[兼容性说明](aapanel-migration-details.md#compatibility)。
 
 <a id="native"></a>
 
-## A　保留原生部署
+## aaPanel 原生 → 增强版原生
 
-**1. 检查并备份。** 在原网站目录确认 `git branch --show-current` 为 `master`，检查 `git status --short`。更新脚本会覆盖受 Git 管理的文件。有自改源码或分支不符时先看[详细方案](aapanel-migration-details.md#compatibility)。确认后完成[备份](#prepare)。
+保留现有 PHP、MySQL、Redis、网站目录和反向代理。无需安装 Docker。
 
-**2. 切换更新来源。** 在原目录执行一次。网站目录、PHP、反向代理和守护进程配置保持原样。
+**1. 停止本站进程。** 在 aaPanel 的 Supervisor 中停止本站启用的 Octane、WebSocket 和队列服务 Horizon。不要停止其他站点共用的服务。
+
+**2. 在原目录切换到增强版。** 以下命令适用于原版 `master` 分支，假设站点归 `www` 管理、PHP 为 aaPanel 8.2。用 root 打开 Linux 终端，按实际账号和 PHP 目录调整。脚本优先使用原站 Composer，缺少时通过 wget 下载并校验安装程序。
 
 ```bash
-repo=https://github.com/devilsx-cli/Xboard.git
-test -s .env && test "$(git branch --show-current)" = master &&
-  git diff --quiet --ignore-submodules=none HEAD -- &&
-  git fetch "$repo" master &&
-  git merge-base --is-ancestor HEAD FETCH_HEAD &&
-  git merge --ff-only FETCH_HEAD &&
-  git remote set-url origin "$repo" &&
-  sh update.sh &&
-  php artisan migrate:status &&
-  echo '更新命令已完成，请检查迁移结果并重启服务'
+cd "/www/wwwroot/站点名称" &&
+  runuser -u www -- env PATH="/www/server/php/82/bin:$PATH" sh -ec '
+    repo=https://github.com/devilsx-cli/Xboard.git
+    test -s .env && test "$(git branch --show-current)" = master || { echo "请核对原站 .env 和 master 分支"; exit 1; }
+    git diff --quiet --ignore-submodules=untracked HEAD -- || { echo "请先核对本地源码改动"; exit 1; }
+    git fetch "$repo" master
+    git merge-base --is-ancestor HEAD FETCH_HEAD || { echo "分支历史不同，请按排查页处理"; exit 1; }
+    git merge --ff-only FETCH_HEAD
+    git submodule update --init --recursive
+    git remote set-url origin "$repo"
+    sh update.sh
+    php artisan migrate:status
+  '
 ```
 
-没有看到最后的提示，先检查分支、权限和本地修改。版本历史不一致时按[独立目录迁移](aapanel-migration-details.md#prepare)处理，避免强制覆盖。
+确认迁移列表没有 `Pending`。遇到报错、分支不一致或本地修改时，先停止并查看[原生迁移排查](aapanel-migration-details.md#native)。不要强制重置源码。
 
-**3. 恢复服务。** 确认迁移全部完成。在 aaPanel 重启对应 PHP 服务，恢复原来的守护进程和计划任务，按[切换后检查](#verify)验收。
+**3. 恢复原服务。** 在 Supervisor 启动刚才停止的进程，恢复原计划任务。使用 PHP-FPM 的站点按需重载对应 PHP。原来已能正常使用 WS 的站点保留原规则。需要补配时只添加[原生 WS 规则](proxy.md#native)。
 
-**以后更新只需 `sh update.sh`**，更新后检查队列并重启在用的 Octane、WS。
+完成[切换检查](#verify)后即可恢复使用。**以后只需在原目录执行 [`sh update.sh`](update.md#native)，再重启常驻服务。**
+
+<a id="image"></a>
+
+## Docker → 增强版 Docker
+
+**1. 换镜像。** 在原 Compose 文件中只改面板服务的 `image`，保留项目名、服务名、端口、数据卷和原 `.env`。若通过 `XBOARD_IMAGE` 指定镜像，改对应变量即可。分开部署的队列和 WS 服务也使用同一版面板镜像。
+
+```yaml
+image: ghcr.io/devilsx-cli/xboard:latest
+```
+
+**2. 拉取并启动。** 进入原 Compose 目录。若原来指定了 `-p` 或 `-f`，每条命令都沿用原参数。先确认镜像地址正确。
+
+```bash
+cd "/www/wwwroot/站点名称" &&
+  docker compose config --images &&
+  docker compose pull &&
+  docker compose up -d &&
+  docker compose ps
+```
+
+按[切换检查](#verify)验收。以后仍用[相同的 Docker 更新命令](update.md#docker)。不要重新下载模板覆盖原配置，也不要删除数据卷。
 
 <a id="docker"></a>
 
-## B　改用 Docker
+## aaPanel 原生 → 增强版 Docker
 
-适用于 Linux、Docker Compose v2、本机 MySQL 和可通过 TCP 访问的原 Redis。先完成[备份](#prepare)。下面沿用原目录和原 Redis。已有 Compose 配置、使用套接字或希望保留独立旧目录时，改用[详细步骤](aapanel-migration-details.md#docker)。
-
-**1.** 在网站根目录新建 `compose.yaml`，放在 `artisan` 旁边。保留原 `.env`，确认其中有单独一行 `INSTALLED=1` 或 `INSTALLED=true`。本机 MySQL、Redis 地址填 `127.0.0.1`，保留原端口、密码、库名及前缀。
-
-```yaml
-services:
-  xboard:
-    image: ghcr.io/devilsx-cli/xboard:latest
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      - docker=true
-      - ENABLE_HORIZON=true
-      - ENABLE_REDIS=false
-    volumes:
-      - ./.env:/www/.env
-      - ./.docker/.data:/www/.docker/.data
-      - ./storage/app:/www/storage/app
-      - ./storage/logs:/www/storage/logs
-      - ./storage/theme:/www/storage/theme
-      - ./plugins:/www/plugins
-```
-
-首次使用 Compose 时，容器通常命名为 `站点名称-xboard-1`。需要自定义实例名称时，请在首次启动前参考[命名说明](install.md#name)。
-
-**2.** 确认旧进程已停止，7001、7002、8076 端口可用，防火墙限制公网访问。启动后容器会更新数据库，并可能调整挂载文件的权限。
-
-```bash
-test -s .env && grep -Eq '^INSTALLED=(1|true)$' .env &&
-  docker compose pull && docker compose up -d &&
-  docker compose logs --tail=100 xboard &&
-  docker compose exec xboard php artisan migrate:status
-```
-
-**3.** 确认日志和数据库迁移正常。在 aaPanel 保留原域名及证书，备份原站规则，按[伪静态配置示例](proxy.md)将请求转发至 `http://127.0.0.1:7001`。规则已包含 WebSocket 转发。取消旧 PHP 入口和冲突的转发规则。部署目录不能作为公开静态目录。原生守护进程和计划任务保持停用，由容器接管。
-
-按下方检查后恢复访问。**以后更新只需 `docker compose pull && docker compose up -d`。**
+只有希望改变部署方式时才选这条路线。先按[安装教程第 2 步](install.md#docker)准备 Docker，继续使用本机 MySQL 和 Redis。按[原生转 Docker 步骤](aapanel-migration-details.md#docker)接管原站，再按下方检查。
 
 <a id="verify"></a>
 
-## 切换后检查
+## 切换检查
 
-用原账号登录，核对用户、余额和订单。用原订阅链接更新一次，确认旧节点在线、流量正常入账、队列和定时任务正常。恢复访问后核对维护期间的支付回调和上报。无需同时更新节点。
+- 后台可登录，原用户、套餐、余额和历史订单与切换前相符。
+- 队列、定时任务正常，旧节点恢复上报，原订阅链接能直接更新。节点可以稍后单独升级。
+- 核对维护期间的付款回调、订单开通和流量上报。不要仅凭回调返回 HTTP 200 判断已入账。
 
 <a id="rollback"></a>
 
-出现安装向导、数据不符或迁移失败时，暂停写入并保留现场。已有新交易时不要直接覆盖数据库。参见[验收清单](aapanel-migration-details.md#verify)和[异常回退](aapanel-migration-details.md#rollback)。
+出现安装向导、迁移报错或数据异常时，保持维护状态，按[检查与回退](aapanel-migration-details.md#rollback)处理。
 
-[日常更新](update.md) · [返回首页](../../README.md)
+[返回首页](../../README.md) · [日常更新](update.md)

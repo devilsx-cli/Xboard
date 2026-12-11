@@ -14,8 +14,9 @@ class NoticeSave extends FormRequest
     public function rules()
     {
         return [
-            'title' => 'required',
-            'content' => 'required',
+            'id' => 'nullable|integer|min:0',
+            'title' => 'required|string|max:255',
+            'content' => 'required|string',
             'img_url' => 'nullable|url',
             'tags' => 'nullable|array'
         ];

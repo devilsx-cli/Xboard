@@ -1,5 +1,7 @@
 # Xboard Deployment Guide for aaPanel Environment
 
+For this fork, see the [Linux migration guide](../../zh/aapanel-migration.md#native) and [routine updates](../../zh/update.md#native).
+
 ## Table of Contents
 1. [Requirements](#requirements)
 2. [Quick Deployment](#quick-deployment)
@@ -156,7 +158,6 @@ location ~ .* {
 cd /www/wwwroot/your-domain
 
 # Execute update script
-git fetch --all && git reset --hard origin/master && git pull origin master
 sh update.sh
 
 # If Octane is enabled, restart the daemon process
