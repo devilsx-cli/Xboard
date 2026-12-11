@@ -1,5 +1,42 @@
 // The pinned admin distribution provides React (H), its JSX runtime (Q),
 // the existing form controls and its authenticated admin API client.
+
+// Vaul normally releases the iOS body lock in onOpenChange. Following a
+// link, going back or switching layouts can unmount an open drawer instead.
+// Share the lock across overlapping drawers and release each owner once.
+const operationsDrawerOwners = new Set();
+function useOperationsDrawerLock(active, modal, lock, restore) {
+    const owner = H.useRef(null);
+    const release = H.useCallback(() => {
+        if (operationsDrawerOwners.delete(owner) && !operationsDrawerOwners.size) restore();
+    }, [restore]);
+    H.useEffect(() => {
+        if (!active || !Cet() || window.matchMedia("(display-mode: standalone)").matches) return;
+        operationsDrawerOwners.add(owner);
+        lock();
+        const timer = modal ? undefined : window.setTimeout(release, 500);
+        return () => {
+            window.clearTimeout(timer);
+            release();
+        };
+    }, [active, modal, lock, release]);
+    return {restorePositionSetting: release};
+}
+
+function operationsUserLink(email) {
+    return "/user/manage?" + new URLSearchParams({email}).toString();
+}
+
+function operationsOrderFilters(params) {
+    const fields = ["user_id", "order_id", "commission_status", "status", "commission_balance"];
+    return fields.flatMap(id => {
+        const value = params.get(id);
+        if (!value) return [];
+        const numeric = id === "commission_status" || id === "status";
+        return [{id, value: numeric ? parseInt(value, 10) : value}];
+    });
+}
+
 function operationsUserFilters(conditions, fields) {
     return conditions.flatMap(({field, operator, value}) => {
         const definition = fields.find(item => item.value === field);

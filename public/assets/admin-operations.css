@@ -6,6 +6,11 @@
 .ops-receipts article { border-top:1px solid hsl(var(--border)); overflow-wrap:anywhere }
 .ops-receipts article button { justify-self:start }
 @media (max-width: 767px) {
+    /* Keep the drawer handle draggable while long details scroll independently. */
+    .ops-drawer-scroll {
+        min-height:0; overflow-y:auto; overscroll-behavior-y:contain; overflow-wrap:anywhere;
+        padding-bottom:env(safe-area-inset-bottom);
+    }
     .ops-user-tools > div { flex-wrap:wrap; min-width:0 }
     .ops-user-tools button, .ops-buttons button, .ops-search button { min-height:2.75rem }
     .ops-filter-sheet { display:flex; flex-direction:column; max-height:100dvh; overflow-y:auto; padding-bottom:max(1rem,env(safe-area-inset-bottom)) }

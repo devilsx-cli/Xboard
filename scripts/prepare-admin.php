@@ -7,6 +7,43 @@ $manifest = json_decode(file_get_contents("$dir/manifest.json"), true, flags: JS
 $file = $manifest['index.html']['file'];
 $bundle = file_get_contents("$dir/$file");
 $changes = [
+    // Keep Vaul's platform-specific lock and unlock functions. The shared hook
+    // handles unmounts too, including history navigation with a drawer open.
+    'z.useEffect(()=>{!n&&i&&(e?(!window.matchMedia("(display-mode: standalone)").matches&&c(),t||window.setTimeout(()=>{d()},500)):d())},[e,i,o,t,n,c,d]),{restorePositionSetting:d}' =>
+        'useOperationsDrawerLock(e&&i&&!n&&!s,t,c,d)',
+    'height:document.body.style.height,right:"unset"};const{scrollX:e,innerHeight:t}=window' =>
+        'height:document.body.style.height,right:document.body.style.right};const savedPosition=Zet,{scrollX:e,innerHeight:t}=window',
+    'const e=t-window.innerHeight;e&&l.current>=t&&(document.body.style.top=' =>
+        'const e=t-window.innerHeight;Zet===savedPosition&&e&&l.current>=t&&(document.body.style.top=',
+    'r&&o!==window.location.href?a(window.location.href):window.scrollTo(t,e)}),Zet=null' =>
+        'r&&o!==window.location.href?a(window.location.href):Zet===null&&o===window.location.href&&window.scrollTo(t,e)}),Zet=null',
+    // Forms with a custom drawer layout (including tickets) own their scroll area.
+    'Q.jsx(stt,{className:Im("flex max-h-[90vh] flex-col",t),children:n}):Q.jsx(pet,' =>
+        'Q.jsx(stt,{className:Im("flex max-h-[90vh] flex-col",t),children:t?n:Q.jsx("div",{className:"ops-drawer-scroll","data-vaul-no-drag":"",children:n})}):Q.jsx(pet,',
+    'to:`/user/manage?email=${r.user.email}`' => 'to:operationsUserLink(r.user.email)',
+    'to:`/user/manage?email=${r.invite_user.email}`' => 'to:operationsUserLink(r.invite_user.email)',
+    'to:`/user/manage?email=${i.invite_user.email}`' => 'to:operationsUserLink(i.invite_user.email)',
+    // A hovered account and the auto-focused expiry field can open two
+    // tooltips above the dialog. Keep focus on the details until dismissed.
+    'function O8t({user:e,t:t}){const[n,i]=z.useState(!1),' =>
+        'function O8t({user:e,t:t}){const[accountLayer,setAccountLayer]=z.useState(null),[n,i]=z.useState(!1),',
+    'Q.jsxs(Yot,{children:[Q.jsx(Xot,{asChild:!0,children:Q.jsxs("div",{className:"group flex items-center gap-2.5",onMouseEnter:' =>
+        'Q.jsxs(Yot,{open:accountLayer==="status",onOpenChange:open=>setAccountLayer(layer=>layer==="details"?layer:open?"status":null),children:[Q.jsx(Xot,{asChild:!0,children:Q.jsxs("div",{className:"group flex items-center gap-2.5",onMouseEnter:',
+    'Q.jsx(R8t,{user:e,trigger:' =>
+        'Q.jsx(R8t,{user:e,onOpenChange:open=>setAccountLayer(open?"details":null),trigger:',
+    'function R8t({user:e,trigger:t})' => 'function R8t({user:e,trigger:t,onOpenChange})',
+    'Q.jsxs(htt,{children:[Q.jsx(gtt,{asChild:!0,children:t}),Q.jsxs(ptt,{className:"max-w-xl",children:' =>
+        'Q.jsxs(htt,{onOpenChange,children:[Q.jsx(gtt,{asChild:!0,children:t}),Q.jsxs(ptt,{className:"max-w-xl",onOpenAutoFocus:event=>{event.preventDefault();event.currentTarget.focus({preventScroll:true})},children:',
+    // Initialize from the route before the first fetch. Key the tables by
+    // navigation so a second account cannot inherit filters or selected rows.
+    'Q.jsx(G8t,{})' => 'Q.jsx(G8t,{},ig().key)',
+    'Q.jsx(E6t,{})' => 'Q.jsx(E6t,{},ig().key)',
+    '[s,o]=H.useState([]),[a,l]=H.useState([]),[c,d]=H.useState({pageIndex:0,pageSize:20});H.useEffect(()=>{const t=e.get("email");t&&o(e=>e.some(e=>"email"===e.id)?e:[...e,{id:"email",value:t}])},[e]);' =>
+        '[s,o]=H.useState(()=>{const t=e.get("email");return t?[{id:"email",value:t.includes("@")?"eq:"+t:t}]:[]}),[a,l]=H.useState([]),[c,d]=H.useState({pageIndex:0,pageSize:20});',
+    'value:e.getColumn("email")?.getFilterValue()??"",onChange:t=>e.getColumn("email")?.setFilterValue(t.target.value)' =>
+        'value:String(e.getColumn("email")?.getFilterValue()??"").replace(/^eq:/,""),onChange:t=>e.getColumn("email")?.setFilterValue(t.target.value)',
+    '[o,a]=H.useState([]),[l,c]=H.useState([]),[d,u]=H.useState({pageIndex:0,pageSize:20});H.useEffect(()=>{const e=Object.entries({user_id:"string",order_id:"string",commission_status:"number",status:"number",commission_balance:"string"}).map(([e,n])=>{const i=t.get(e);return i?{id:e,value:"number"===n?parseInt(i):i}:null}).filter(Boolean);e.length>0&&a(e)},[t]);' =>
+        '[o,a]=H.useState(()=>operationsOrderFilters(t)),[l,c]=H.useState([]),[d,u]=H.useState({pageIndex:0,pageSize:20});',
     'children:"有效期内用户"}),Q.jsx("p",{className:"text-xs text-muted-foreground",children:"当前仍在有效期内的活跃用户"' =>
         'children:"有效用户"}),Q.jsx("p",{className:"text-xs text-muted-foreground",children:"周期套餐按到期时间统计。无到期日的用户须有正额度，且已用流量低于 99%。此统计不影响剩余流量使用。"',
     'children:["活跃率：",i,"%"]' => 'children:["有效占比 ",i,"%"]',
