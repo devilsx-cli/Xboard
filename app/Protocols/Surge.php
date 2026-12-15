@@ -29,10 +29,6 @@ class Surge extends AbstractProtocol
 
     protected function isCompatible($server)
     {
-        if ($server['type'] === Server::TYPE_VLESS) {
-            return $this->supportsVless();
-        }
-
         if ($server['type'] === Server::TYPE_ANYTLS && $this->platform() !== null
             && filled($this->clientVersion) && str_contains($this->clientVersion, '.')) {
             return $this->supportsRelease('5.17.0', '6.4.3');
@@ -46,16 +42,6 @@ class Surge extends AbstractProtocol
         }
 
         return parent::isCompatible($server);
-    }
-
-    private function supportsVless(): bool
-    {
-        if ($this->clientVersion !== null && ctype_digit($this->clientVersion)) {
-            // The first Mac release with VLESS is 6.12.0 (build 12860).
-            return $this->platform() !== 'ios' && (int) $this->clientVersion >= 12860;
-        }
-
-        return $this->supportsRelease('6.0.0', '6.12.0');
     }
 
     private function supportsRelease(string $ios, string $mac): bool
@@ -112,7 +98,7 @@ class Surge extends AbstractProtocol
                 $proxies .= self::buildVmess($item['password'], $item);
                 $proxyGroup .= $item['name'] . ', ';
             }
-            if ($item['type'] === Server::TYPE_VLESS && $this->supportsVless()) {
+            if ($item['type'] === Server::TYPE_VLESS) {
                 $proxy = self::buildVless($item['password'], $item);
                 if ($proxy !== '') {
                     $proxies .= $proxy;

@@ -10,7 +10,9 @@ use App\Protocols\SingBox;
 use App\Protocols\Stash;
 use App\Protocols\Surge;
 use App\Support\AbstractProtocol;
+use App\Support\Setting;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use ReflectionMethod;
 use ReflectionProperty;
 use Tests\TestCase;
@@ -124,20 +126,59 @@ class SubscriptionCompatibilityTest extends TestCase
         $this->assertSame('abcd', $reality['reality-opts']['short-id']);
     }
 
-    public function test_surge_vless_is_version_gated_and_uses_documented_transport_fields(): void
+    private function surgeRealitySettings(): array
+    {
+        return [
+            'tls' => 2, 'network' => 'tcp', 'flow' => 'xtls-rprx-vision',
+            'reality_settings' => [
+                'server_name' => 'sni.example.com', 'short_id' => 'aabbccdd',
+                'public_key' => rtrim(strtr(base64_encode(str_repeat('x', 32)), '+/', '-_'), '='),
+            ],
+        ];
+    }
+
+    public function test_surge_subscription_includes_vless_regardless_of_reported_version(): void
+    {
+        config(['cache.stores.redis' => ['driver' => 'array']]);
+        Cache::forgetDriver('redis');
+        $this->app->forgetInstance(Setting::class);
+        $cache = Cache::store('redis');
+        $cache->put(Setting::CACHE_KEY, ['show_info_to_server_enable' => 0, 'show_protocol_to_server_enable' => 0]);
+        $cache->put('subscribe_template:surge', "[Proxy]\n\$proxies\n[Proxy Group]\nTest = select, \$proxy_group");
+
+        $user = ['token' => 'example', 'u' => 0, 'd' => 0, 'transfer_enable' => 1073741824, 'expired_at' => null];
+        $server = [
+            'type' => 'vless', 'name' => '香港 ⭐ 原名', 'host' => 'edge.example.com', 'port' => 443, 'password' => 'test-user',
+            'protocol_settings' => $this->surgeRealitySettings(),
+        ];
+        $invalid = $server;
+        $invalid['name'] = 'Invalid Reality';
+        $invalid['protocol_settings']['network'] = 'ws';
+
+        $controller = new ClientController();
+        foreach ([
+            ['Surge iOS/4037 SurgeCore/6012000', ''],
+            ['Surge', ''],
+            ['Surge/5.22 iOS', ''],
+            ['Surge/6.0.1', ''],
+            ['Surge/6.11 macOS', ''],
+            ['Surge/12859 macOS', ''],
+            ['Surge/6.12 macOS', ''],
+            ['Mozilla/5.0', '?flag=surge'],
+        ] as [$agent, $query]) {
+            $request = Request::create('/s/example' . $query, server: ['HTTP_USER_AGENT' => $agent]);
+            $body = $controller->doSubscribe($request, $user, [$server, $invalid])->getContent();
+            $this->assertStringContainsString('香港 ⭐ 原名 = vless,edge.example.com,443,username=test-user', $body, $agent);
+            $this->assertStringContainsString('Test = select, 香港 ⭐ 原名', $body, $agent);
+            $this->assertStringNotContainsString('Invalid Reality', $body, $agent);
+        }
+    }
+
+    public function test_surge_vless_uses_documented_transport_fields(): void
     {
         $server = ['name' => '香港 ⭐ 原名', 'host' => 'edge.example.com', 'port' => 443, 'type' => 'vless'];
-        $key = rtrim(strtr(base64_encode(str_repeat('x', 32)), '+/', '-_'), '=');
-        $reality = ['tls' => 2, 'network' => 'tcp', 'flow' => 'xtls-rprx-vision', 'reality_settings' => [
-            'server_name' => 'sni.example.com', 'public_key' => $key, 'short_id' => 'aabbccdd',
-        ]];
-        $visible = new ReflectionProperty(AbstractProtocol::class, 'servers');
-        $this->assertSame([], $visible->getValue(new Surge([], [$server], 'surge', '5.22.0', 'Surge/5.22 iOS')));
-        $this->assertSame([], $visible->getValue(new Surge([], [$server], 'surge', '6.11.0', 'Surge/6.11 macOS')));
-        $this->assertSame([$server], $visible->getValue(new Surge([], [$server], 'surge', '6.0', 'Surge/6.0 iOS')));
-        $this->assertSame([$server], $visible->getValue(new Surge([], [$server], 'surge', '6.12.0', 'Surge/6.12 macOS')));
-        $this->assertSame([], $visible->getValue(new Surge([], [$server], 'surge', '12859', 'Surge/12859 macOS')));
-        $this->assertSame([$server], $visible->getValue(new Surge([], [$server], 'surge', '12860', 'Surge/12860 macOS')));
+        $reality = $this->surgeRealitySettings();
+        $key = $reality['reality_settings']['public_key'];
 
         $line = Surge::buildVless('test-user', $server + ['protocol_settings' => $reality]);
         $this->assertStringStartsWith('香港 ⭐ 原名 = vless,edge.example.com,443,username=test-user', $line);
