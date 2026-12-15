@@ -31,11 +31,23 @@ class TelegramService
     {
         $text = $parseMode === 'markdown' ? str_replace('_', '\_', $text) : $text;
 
-        $this->request('sendMessage', [
-            'chat_id' => $chatId,
-            'text' => $text,
-            'parse_mode' => $parseMode ?: null,
-        ]);
+        $params = ['chat_id' => $chatId, 'text' => $text];
+        if ($parseMode !== '') {
+            $params['parse_mode'] = $parseMode;
+        }
+        $this->request('sendMessage', $params);
+    }
+
+    // A failed acknowledgement must not replay an already committed reply.
+    public function sendNotice(int $chatId, string $text): void
+    {
+        try {
+            (clone $this->http)->timeout(5)->retry(1, 0)
+                ->post($this->apiUrl . 'sendMessage', ['chat_id' => $chatId, 'text' => $text])
+                ->throw();
+        } catch (\Throwable $e) {
+            Log::warning('Telegram 回执发送失败', ['exception' => get_class($e), 'code' => $e->getCode()]);
+        }
     }
 
     public function approveChatJoinRequest(int $chatId, int $userId): void
@@ -153,8 +165,8 @@ class TelegramService
         } catch (\Exception $e) {
             Log::error('Telegram API 请求失败', [
                 'method' => $method,
-                'params' => $params,
-                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+                'code' => $e->getCode(),
             ]);
 
             throw new ApiException("Telegram 服务错误: {$e->getMessage()}");

@@ -2,6 +2,7 @@
 
 namespace Plugin\Telegram;
 
+use App\Exceptions\ApiException;
 use App\Models\Order;
 use App\Models\Ticket;
 use App\Models\User;
@@ -10,6 +11,7 @@ use App\Services\Plugin\HookManager;
 use App\Services\TelegramService;
 use App\Services\TicketService;
 use App\Utils\Helper;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class Plugin extends AbstractPlugin
@@ -208,16 +210,17 @@ class Plugin extends AbstractPlugin
         default => false
       };
     } catch (\Exception $e) {
+      if ($msg->message_type === 'reply_message' && $e instanceof ApiException && $e->getCode() === 503) {
+        throw $e;
+      }
       Log::error('Telegram 命令处理意外错误', [
-        'command' => $msg->command ?? 'unknown',
-        'chat_id' => $msg->chat_id ?? 'unknown',
-        'error' => $e->getMessage(),
-        'file' => $e->getFile(),
-        'line' => $e->getLine()
+        'exception' => get_class($e),
+        'code' => $e->getCode(),
+        'message_type' => $msg->message_type ?? 'unknown',
       ]);
 
       if (isset($msg->chat_id)) {
-        $this->telegramService->sendMessage($msg->chat_id, '系统繁忙，请稍后重试');
+        $this->telegramService->sendNotice($msg->chat_id, '系统繁忙，请稍后重试');
       }
 
       return true;
@@ -264,12 +267,9 @@ class Plugin extends AbstractPlugin
   {
     list($msg, $e) = $data;
     Log::error('Telegram 消息处理错误', [
-      'chat_id' => $msg->chat_id ?? 'unknown',
-      'command' => $msg->command ?? 'unknown',
+      'exception' => get_class($e),
+      'code' => $e->getCode(),
       'message_type' => $msg->message_type ?? 'unknown',
-      'error' => $e->getMessage(),
-      'file' => $e->getFile(),
-      'line' => $e->getLine()
     ]);
   }
 
@@ -398,32 +398,66 @@ class Plugin extends AbstractPlugin
 
   public function handleTicketReply(object $msg, array $matches): void
   {
-    $user = $this->getBoundUser($msg);
-    if (!$user) {
+    if (!$msg->is_private || empty($msg->message_id)) {
       return;
     }
 
-    if (!isset($matches[2]) || !is_numeric($matches[2])) {
-      Log::warning('Telegram 工单回复正则未匹配到工单ID', ['matches' => $matches, 'msg' => $msg]);
-      $this->sendMessage($msg, '未能识别工单ID，请直接回复工单提醒消息。');
+    $ticketId = (int) ($matches[2] ?? 0);
+    if (!$ticketId) {
+      $this->telegramService->sendNotice($msg->chat_id, '未能识别工单ID，请直接回复工单提醒消息。');
       return;
     }
 
-    $ticketId = (int) $matches[2];
-    $ticket = Ticket::where('id', $ticketId)->first();
-    if (!$ticket) {
-      $this->sendMessage($msg, '工单不存在');
-      return;
+    // Telegram retries the same chat/message pair. Keep the lock off the network calls.
+    $key = 'tg:ticket:' . $msg->chat_id . ':' . $msg->message_id;
+    $stored = null;
+    try {
+      $notice = Cache::lock($key . ':lock', 60)->block(3, function () use ($key, $msg, $ticketId, &$stored) {
+        if (Cache::has($key)) {
+          return null;
+        }
+        $user = User::where('telegram_id', $msg->chat_id)->first();
+        if (!$user || $user->banned || (!$user->is_admin && !$user->is_staff)) {
+          return '请使用已绑定的管理员或客服账号回复工单。';
+        }
+        $ticket = Ticket::find($ticketId);
+        if (!$ticket) {
+          return "工单 #{$ticketId} 不存在，未发送回复。";
+        }
+        if ((int) $ticket->status !== Ticket::STATUS_OPENING) {
+          return "工单 #{$ticketId} 已关闭，未发送回复。";
+        }
+        $reply = (new TicketService())->reply($ticket, $msg->text, $user->id);
+        if (!$reply) {
+          if ((int) Ticket::whereKey($ticketId)->value('status') === Ticket::STATUS_CLOSED) {
+            return "工单 #{$ticketId} 已关闭，未发送回复。";
+          }
+          throw new ApiException('工单写入失败', 503);
+        }
+        $stored = [$ticket, $reply];
+        Cache::put($key, true, 2 * 86400);
+        return null;
+      });
+    } catch (\Throwable $e) {
+      Log::error('Telegram 工单处理异常', [
+        'ticket_id' => $ticketId, 'stored' => (bool) $stored, 'exception' => get_class($e),
+      ]);
+      if (!$stored) {
+        throw new ApiException('工单暂时无法写入', 503);
+      }
     }
 
-    $ticketService = new TicketService();
-    $ticketService->replyByAdmin(
-      $ticketId,
-      $msg->text,
-      $user->id
-    );
-
-    $this->sendMessage($msg, "工单 #{$ticketId} 回复成功");
+    if ($stored) {
+      try {
+        (new TicketService())->notifyAdminReply(...$stored);
+      } catch (\Throwable $e) {
+        Log::error('工单已保存，后续通知失败', ['ticket_id' => $ticketId, 'exception' => get_class($e)]);
+      }
+      $notice = "工单 #{$ticketId} 回复成功";
+    }
+    if ($notice !== null) {
+      $this->telegramService->sendNotice($msg->chat_id, $notice);
+    }
   }
 
   /**

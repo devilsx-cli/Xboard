@@ -63,6 +63,11 @@ class TicketService
         if (!$ticketMessage) {
             throw new ApiException('工单回复失败');
         }
+        $this->notifyAdminReply($ticket, $ticketMessage);
+    }
+
+    public function notifyAdminReply(Ticket $ticket, TicketMessage $ticketMessage): void
+    {
         HookManager::call('ticket.reply.admin.after', [$ticket, $ticketMessage]);
         $this->sendEmailNotify($ticket, $ticketMessage);
     }

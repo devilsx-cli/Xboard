@@ -41,7 +41,9 @@ class TelegramController extends Controller
         if (!$this->msg)
             return;
         $msg = $this->msg;
-        $this->processBotName($msg);
+        if ($msg->message_type === 'message') {
+            $this->processBotName($msg);
+        }
         try {
             HookManager::call('telegram.message.before', [$msg]);
             $handled = HookManager::filter('telegram.message.handle', false, [$msg]);
@@ -50,8 +52,11 @@ class TelegramController extends Controller
             }
             HookManager::call('telegram.message.after', [$msg]);
         } catch (\Exception $e) {
+            if ($msg->message_type === 'reply_message' && $e instanceof ApiException && $e->getCode() === 503) {
+                throw $e;
+            }
             HookManager::call('telegram.message.error', [$msg, $e]);
-            $this->telegramService->sendMessage($msg->chat_id, $e->getMessage());
+            $this->telegramService->sendNotice($msg->chat_id, '系统繁忙，请稍后重试');
         }
     }
 
