@@ -63,6 +63,8 @@ class OrderService
         Plan $plan,
         string $period,
         ?string $couponCode = null,
+        string $renewalMode = 'extend',
+        ?string $cycleConfirmation = null,
     ): Order {
         $userService = app(UserService::class);
         $planService = new PlanService($plan);
@@ -70,7 +72,7 @@ class OrderService
         $planService->validatePurchase($user, $period);
         HookManager::call('order.create.before', [$user, $plan, $period, $couponCode]);
 
-        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService) {
+        return DB::transaction(function () use ($user, $plan, $period, $couponCode, $userService, $renewalMode, $cycleConfirmation) {
             $user = User::lockForUpdate()->find($user->id);
             if (!$user) {
                 throw new ApiException(__('The user does not exist'));
@@ -98,6 +100,7 @@ class OrderService
 
             $orderService->setVipDiscount($user);
             $orderService->setOrderType($user);
+            app(SubscriptionCycleService::class)->prepare($order, $user, $renewalMode, $cycleConfirmation);
 
             if ($user->balance && $order->total_amount > 0) {
                 $orderService->handleUserBalance($user, $userService);
@@ -132,7 +135,7 @@ class OrderService
 
             HookManager::call('order.open.before', $order);
 
-            $this->user = User::lockForUpdate()->find($order->user_id);
+            $this->user = User::lockForUpdate()->findOrFail($order->user_id);
 
             if ($order->surplus_credit) {
                 $this->user->balance += $order->surplus_credit;
@@ -143,16 +146,23 @@ class OrderService
                     ->update(['status' => Order::STATUS_DISCOUNTED]);
             }
 
-            match ((string) $order->period) {
-                Plan::PERIOD_ONETIME => $this->buyByOneTime($plan),
-                Plan::PERIOD_RESET_TRAFFIC => app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER),
-                default => $this->buyByPeriod($order, $plan),
-            };
-
-            $this->setSpeedLimit($plan->speed_limit);
-            $this->setDeviceLimit($plan->device_limit);
-
-            if (!$this->user->save()) {
+            // Apply the entire entitlement under the same lock as the order status.
+            // performReset saves the dirty plan and quota together with the counters.
+            $previousExpiry = $this->user->expired_at;
+            $previousReset = $this->user->next_reset_at;
+            $reset = $this->applyPurchase($order, $plan);
+            if ($reset) {
+                $resets = app(TrafficResetService::class);
+                $metadata = [
+                    'action' => (int) $order->type === Order::TYPE_RENEWAL ? 'renewal' : 'purchase',
+                    'order_id' => $order->id,
+                    'old_expired_at' => $previousExpiry, 'old_next_reset_at' => $previousReset,
+                    'new_expired_at' => $this->user->expired_at,
+                ];
+                if (!$resets->performReset($this->user, TrafficResetLog::SOURCE_ORDER, $metadata)) {
+                    throw new \RuntimeException('订单流量重置失败，未完成开通');
+                }
+            } elseif (!$this->user->save()) {
                 throw new \RuntimeException('用户信息保存失败');
             }
 
@@ -170,17 +180,6 @@ class OrderService
 
         $order = $openedOrder;
         $this->order = $order;
-
-        $eventId = match ((int) $order->type) {
-            Order::TYPE_NEW_PURCHASE => admin_setting('new_order_event_id', 0),
-            Order::TYPE_RENEWAL => admin_setting('renew_order_event_id', 0),
-            Order::TYPE_UPGRADE => admin_setting('change_order_event_id', 0),
-            default => 0,
-        };
-
-        if ($eventId) {
-            $this->openEvent($eventId);
-        }
 
         HookManager::call('order.open.after', $order);
     }
@@ -263,43 +262,23 @@ class OrderService
     {
         $order->surplus_amount = 0;
         $order->surplus_order_ids = [];
-        $orders = Order::where('user_id', $user->id)
-            ->where('plan_id', $user->plan_id)
-            ->where('status', Order::STATUS_COMPLETED);
-
         $quota = (int) $user->transfer_enable;
         $used = max(0, (int) $user->u + (int) $user->d);
         $remainingBytes = max(0, $quota - $used);
 
         if ($user->expired_at === null) {
-            $source = $orders->where('period', Plan::PERIOD_ONETIME)->latest('id')->first();
+            $source = Order::where('user_id', $user->id)->where('plan_id', $user->plan_id)
+                ->where('status', Order::STATUS_COMPLETED)
+                ->where('period', Plan::PERIOD_ONETIME)->latest('id')->first();
             if ($source && $quota > 0) {
-                $order->surplus_amount = (int) ($this->paidOrderValue($source) * $remainingBytes / $quota);
+                $order->surplus_amount = (int) (SubscriptionPeriods::paidValue($source) * $remainingBytes / $quota);
                 $order->surplus_order_ids = [$source->id];
             }
             return;
         }
 
-        $periods = [];
-        $periodEnd = 0;
-        foreach ($orders->orderByRaw('COALESCE(paid_at, created_at)')->orderBy('id')->get() as $source) {
-            $months = self::STR_TO_TIME[PlanService::getPeriodKey($source->period)] ?? 0;
-            if ($months === 0) {
-                continue;
-            }
-
-            $paidAt = (int) ($source->paid_at ?: $source->created_at);
-            if ($paidAt >= $periodEnd || in_array((int) $source->type, [Order::TYPE_NEW_PURCHASE, Order::TYPE_UPGRADE], true)) {
-                $periodEnd = $paidAt;
-                $periods = [];
-            }
-
-            $start = $periodEnd;
-            $periodEnd = Carbon::createFromTimestamp($start)->addMonths($months)->timestamp;
-            $periods[] = ['start' => $start, 'end' => $periodEnd, 'value' => $this->paidOrderValue($source), 'id' => $source->id];
-        }
-
-        $expiresAt = min($periodEnd, (int) $user->expired_at);
+        $periods = SubscriptionPeriods::forCredit($user);
+        $expiresAt = min(last($periods)['end'] ?? 0, (int) $user->expired_at);
         if ($expiresAt <= $now) {
             return;
         }
@@ -316,15 +295,9 @@ class OrderService
         }
 
         $order->surplus_amount = (int) round($value, 8);
-        $order->surplus_order_ids = array_column(array_filter(
+        $order->surplus_order_ids = array_values(array_unique(array_column(array_filter(
             $periods, fn(array $period) => $period['end'] > $now && $period['start'] < $expiresAt,
-        ), 'id');
-    }
-
-    private function paidOrderValue(Order $order): int
-    {
-        return max(0, (int) $order->total_amount + (int) $order->balance_amount
-            + (int) $order->surplus_amount - (int) $order->surplus_credit);
+        ), 'id')));
     }
 
     private function paidValueInRange(array $periods, int $start, int $end): float
@@ -355,7 +328,7 @@ class OrderService
                 }
 
                 $order->status = Order::STATUS_PROCESSING;
-                $order->paid_at = time();
+                $order->paid_at = now()->timestamp;
                 $order->callback_no = $callbackNo;
                 if (!$order->save()) {
                     throw new \RuntimeException('Failed to save order status.');
@@ -419,69 +392,59 @@ class OrderService
         }
     }
 
-    private function setSpeedLimit($speedLimit)
+    /** Stage the entitlement and return whether this order needs one traffic reset. */
+    private function applyPurchase(Order $order, Plan $plan): bool
     {
-        $this->user->speed_limit = $speedLimit;
-    }
-
-    private function setDeviceLimit($deviceLimit)
-    {
-        $this->user->device_limit = $deviceLimit;
-    }
-
-    private function buyByPeriod(Order $order, Plan $plan)
-    {
-        // change plan process
-        if ((int) $order->type === Order::TYPE_UPGRADE) {
-            $this->user->expired_at = time();
+        $user = $this->user;
+        $period = PlanService::getPeriodKey((string) $order->period);
+        $type = (int) $order->type;
+        $now = now()->timestamp;
+        $previousExpiry = $user->expired_at;
+        if ($period === Plan::PERIOD_RESET_TRAFFIC && (int) $user->plan_id !== (int) $plan->id) {
+            throw new \RuntimeException('流量包与当前套餐不匹配，需核对订单');
         }
-        $this->user->transfer_enable = $plan->transfer_enable * 1073741824;
-        // 从一次性转换到循环或者新购的时候，重置流量
-        if ($this->user->expired_at === NULL || $order->type === Order::TYPE_NEW_PURCHASE)
-            app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
-        $this->user->plan_id = $plan->id;
-        $this->user->group_id = $plan->group_id;
-        $this->user->expired_at = $this->getTime($order->period, $this->user->expired_at);
-    }
-
-    private function buyByOneTime(Plan $plan)
-    {
-        app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
-        $this->user->transfer_enable = $plan->transfer_enable * 1073741824;
-        $this->user->plan_id = $plan->id;
-        $this->user->group_id = $plan->group_id;
-        $this->user->expired_at = NULL;
-    }
-
-    /**
-     * 计算套餐到期时间
-     * @param string $periodKey
-     * @param int $timestamp
-     * @return int
-     * @throws ApiException
-     */
-    private function getTime(string $periodKey, ?int $timestamp = null): int
-    {
-        $timestamp = $timestamp < time() ? time() : $timestamp;
-        $periodKey = PlanService::getPeriodKey($periodKey);
-
-        if (isset(self::STR_TO_TIME[$periodKey])) {
-            $months = self::STR_TO_TIME[$periodKey];
-            return Carbon::createFromTimestamp($timestamp)->addMonths($months)->timestamp;
+        $user->setRelation('plan', $plan);
+        $user->speed_limit = $plan->speed_limit;
+        $user->device_limit = $plan->device_limit;
+        if ($period === Plan::PERIOD_RESET_TRAFFIC) {
+            return true;
+        }
+        if ($type === Order::TYPE_RENEWAL && $order->cycle_terms) {
+            return app(SubscriptionCycleService::class)->applyRenewal($order, $user, $plan);
         }
 
-        throw new ApiException('无效的套餐周期');
-    }
-
-    private function openEvent($eventId)
-    {
-        switch ((int) $eventId) {
-            case 0:
-                break;
-            case 1:
-                app(TrafficResetService::class)->performReset($this->user, TrafficResetLog::SOURCE_ORDER);
-                break;
+        $user->plan_id = $plan->id;
+        $user->group_id = $plan->group_id;
+        $user->transfer_enable = $plan->transfer_enable * 1073741824;
+        if ($user->cycle_schedule !== null) {
+            $user->cycle_schedule = null;
         }
+        if ($period === Plan::PERIOD_ONETIME) {
+            // Each paid order replaces the quota, even for consecutive purchases.
+            $user->expired_at = null;
+            return true;
+        }
+
+        $months = self::STR_TO_TIME[$period] ?? throw new ApiException('无效的套餐周期');
+        $start = $type === Order::TYPE_UPGRADE ? $now : max($now, (int) $previousExpiry);
+        if ($type !== Order::TYPE_RENEWAL
+            && (admin_setting('advance_cycle_enable', false)
+                || (int) admin_setting('renew_order_event_id', 0) === SubscriptionCycleService::USER_CHOICE)
+            && app(TrafficResetService::class)->getEffectiveResetMethod($plan) === Plan::RESET_TRAFFIC_MONTHLY) {
+            $day = SubscriptionPeriods::date($start)->day;
+            $end = SubscriptionPeriods::add($start, $months, $day);
+            $user->cycle_schedule = ['plan_id' => (int) $plan->id, 'day' => $day, 'expiry' => $end];
+            $order->cycle_terms = ['start' => $start, 'end' => $end, 'restart' => true];
+            $user->expired_at = $end;
+        } else {
+            $user->expired_at = Carbon::createFromTimestamp($start)->addMonths($months)->timestamp;
+        }
+        return match ($type) {
+            Order::TYPE_NEW_PURCHASE => true,
+            Order::TYPE_UPGRADE => (int) admin_setting('change_order_event_id', 0) === 1,
+            Order::TYPE_RENEWAL => $previousExpiry <= $now || (int) admin_setting('renew_order_event_id', 0) === 1,
+            default => false,
+        };
     }
 
     protected function applyCoupon(string $couponCode): void

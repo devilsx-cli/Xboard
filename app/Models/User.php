@@ -64,8 +64,9 @@ class User extends Authenticatable
     use HasApiTokens;
     protected $table = 'v2_user';
     protected $dateFormat = 'U';
-    protected $guarded = ['id'];
+    protected $guarded = ['id', 'cycle_schedule'];
     protected $casts = [
+        'cycle_schedule' => 'array',
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',
         'banned' => 'boolean',
@@ -78,7 +79,15 @@ class User extends Authenticatable
         'next_reset_at' => 'timestamp',
         'last_reset_at' => 'timestamp',
     ];
-    protected $hidden = ['password'];
+    protected $hidden = ['password', 'cycle_schedule'];
+
+    public function monthlyResetDay(int $fallback): int
+    {
+        $schedule = $this->cycle_schedule;
+        return isset($schedule['day'], $schedule['plan_id'], $schedule['expiry'])
+            && $schedule['plan_id'] === (int) $this->plan_id && $schedule['expiry'] === (int) $this->expired_at
+            ? $schedule['day'] : $fallback;
+    }
 
     public const COMMISSION_TYPE_SYSTEM = 0;
     public const COMMISSION_TYPE_PERIOD = 1;

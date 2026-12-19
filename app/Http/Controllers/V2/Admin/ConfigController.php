@@ -128,6 +128,8 @@ class ConfigController extends Controller
                 'surplus_enable' => (bool) admin_setting('surplus_enable', 1),
                 'new_order_event_id' => (int) admin_setting('new_order_event_id', 0),
                 'renew_order_event_id' => (int) admin_setting('renew_order_event_id', 0),
+                'advance_cycle_enable' => (bool) admin_setting('advance_cycle_enable', false),
+                'advance_cycle_percent' => (int) admin_setting('advance_cycle_percent', 100),
                 'change_order_event_id' => (int) admin_setting('change_order_event_id', 0),
                 'show_info_to_server_enable' => (bool) admin_setting('show_info_to_server_enable', 0),
                 'show_protocol_to_server_enable' => (bool) admin_setting('show_protocol_to_server_enable', 0),

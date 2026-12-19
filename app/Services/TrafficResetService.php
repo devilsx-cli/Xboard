@@ -25,33 +25,50 @@ class TrafficResetService
       return false;
     }
 
-    return $this->performReset($user, $triggerSource);
+    // A scheduler batch may have been read before a renewal or an early reset committed.
+    return DB::transaction(function () use ($user, $triggerSource) {
+      $current = User::lockForUpdate()->find($user->id);
+      if (!$current || !$current->shouldResetTraffic()) {
+        return false;
+      }
+      $reset = $this->performReset($current, $triggerSource);
+      if ($reset) {
+        $user->setRawAttributes($current->getAttributes(), true);
+      }
+      return $reset;
+    });
   }
 
   /**
    * Perform the traffic reset for a user.
    */
-  public function performReset(User $user, string $triggerSource = TrafficResetLog::SOURCE_MANUAL): bool
+  public function performReset(User $user, string $triggerSource = TrafficResetLog::SOURCE_MANUAL, array $metadata = []): bool
   {
     try {
-      return DB::transaction(function () use ($user, $triggerSource) {
+      return DB::transaction(function () use ($user, $triggerSource, $metadata) {
         $oldUpload = $user->u ?? 0;
         $oldDownload = $user->d ?? 0;
         $oldTotal = $oldUpload + $oldDownload;
 
         $nextResetTime = $this->calculateNextResetTime($user);
+        if ($metadata) {
+          $metadata['new_next_reset_at'] = $nextResetTime?->timestamp;
+        }
 
-        $user->update([
+        if (!$user->update([
           'u' => 0,
           'd' => 0,
-          'last_reset_at' => time(),
+          'last_reset_at' => now()->timestamp,
           'reset_count' => $user->reset_count + 1,
           'next_reset_at' => $nextResetTime ? $nextResetTime->timestamp : null,
-        ]);
+        ])) {
+          throw new \RuntimeException('无法保存流量重置');
+        }
 
         $this->recordResetLog($user, [
           'reset_type' => $this->getResetTypeFromPlan($user->plan),
           'trigger_source' => $triggerSource,
+          'metadata' => $metadata ?: null,
           'old_upload' => $oldUpload,
           'old_download' => $oldDownload,
           'old_total' => $oldTotal,
@@ -109,13 +126,14 @@ class TrafficResetService
     $start = $end->copy()->startOfMonth()->subMonths($months);
     if (in_array($method, [Plan::RESET_TRAFFIC_MONTHLY, Plan::RESET_TRAFFIC_YEARLY], true)) {
       $anchor = Carbon::createFromTimestamp($user->expired_at, config('app.timezone'));
-      $start->day(min($anchor->day, $start->daysInMonth))->setTime($anchor->hour, $anchor->minute, $anchor->second);
+      $day = $method === Plan::RESET_TRAFFIC_MONTHLY ? $user->monthlyResetDay($anchor->day) : $anchor->day;
+      $start->day(min($day, $start->daysInMonth))->setTime($anchor->hour, $anchor->minute, $anchor->second);
     }
 
     return [$start->timestamp, $end->timestamp];
   }
 
-  private function getEffectiveResetMethod(?Plan $plan): ?int
+  public function getEffectiveResetMethod(?Plan $plan): ?int
   {
     if ($plan === null) {
       return null;
@@ -144,7 +162,7 @@ class TrafficResetService
   private function getNextMonthlyReset(User $user, Carbon $from): Carbon
   {
     $expiredAt = Carbon::createFromTimestamp($user->expired_at, config('app.timezone'));
-    $resetDay = $expiredAt->day;
+    $resetDay = $user->monthlyResetDay($expiredAt->day);
     $resetTime = [$expiredAt->hour, $expiredAt->minute, $expiredAt->second];
     
     $monthStart = $from->copy()->startOfMonth();

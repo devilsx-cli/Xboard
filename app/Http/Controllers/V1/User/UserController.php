@@ -161,6 +161,11 @@ class UserController extends Controller
             }
         }
         $user['subscribe_url'] = Helper::getSubscribeUrl($user['token']);
+        // The authenticated record includes the private schedule when present.
+        // Keep the subscription query compatible while native sites migrate.
+        if ($request->user()->cycle_schedule) {
+            $user->cycle_schedule = $request->user()->cycle_schedule;
+        }
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
         $user = HookManager::filter('user.subscribe.response', $user);

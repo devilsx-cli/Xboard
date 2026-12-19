@@ -83,6 +83,16 @@ $changes = [
         'className:"ops-conditions h-[calc(100vh-280px)]",children:Q.jsx("div",{className:"space-y-4",children:h.map',
     'toolbar:Q.jsx(_6t,{table:m,refetch:h})' =>
         'toolbar:Q.jsxs("div",{children:[Q.jsx(_6t,{table:m,refetch:h}),Q.jsx(OperationsReceipts,{})]})',
+    'renew_order_event_id:yy().nullable().default(0),' =>
+        'renew_order_event_id:yy().nullable().default(0),advance_cycle_enable:uy().default(!1),advance_cycle_percent:yy().default(100),',
+    'renew_order_event_id:0,change_order_event_id:0' =>
+        'renew_order_event_id:0,advance_cycle_enable:!1,advance_cycle_percent:100,change_order_event_id:0',
+    'Q.jsx(Lzt,{value:"1",children:e("subscribe.renew_order_event.options.reset_traffic")})' =>
+        'Q.jsx(Lzt,{value:"1",children:e("subscribe.renew_order_event.options.reset_traffic")}),Q.jsx(Lzt,{value:"2",children:"用户自主选择"})',
+    'Q.jsx(Xy,{children:e("subscribe.renew_order_event.description")})' =>
+        'Q.jsx(Xy,{children:2===Number(t.value)?"最后一期流量达到下方比例时，可选择付款后立即生效。普通续费只延长有效期，未适配的客户端默认普通续费。":e("subscribe.renew_order_event.description")})',
+    'Q.jsx($y,{control:r.control,name:"change_order_event_id"' =>
+        'Q.jsx(OperationsCycleSettings,{form:r}),Q.jsx($y,{control:r.control,name:"change_order_event_id"',
     'Q.jsx($y,{control:o.control,name:"ticket_must_wait_reply"' =>
         'Q.jsx(OperationsLimit,{form:o,name:"ticket_daily_limit",label:"每人 24 小时新建工单上限",help:"关闭后重新创建仍计数，0 表示不限。",integer:true}),Q.jsx(OperationsLimit,{form:o,name:"ticket_auto_close_days",label:"普通工单自动关闭天数",help:"0 表示关闭此功能。填 3 时，普通工单自最后更新满 72 小时自动关闭，无需客服先回复。每次更新重新计时，历史消息保留。提现工单和来源不明的旧工单由人工关闭。",integer:true}),Q.jsx($y,{control:o.control,name:"ticket_must_wait_reply"',
     'Q.jsx($y,{control:o.control,name:"invite_gen_limit"' =>
@@ -115,5 +125,6 @@ function writeAsset(string $path, string $content): void
 }
 
 if (!is_file("$dir/$output")) writeAsset("$dir/$output", $bundle);
-writeAsset("$dir/operations.json", json_encode(['source' => $file, 'file' => $output], JSON_THROW_ON_ERROR));
+$cycles = require __DIR__ . '/prepare-cycle-theme.php';
+writeAsset("$dir/operations.json", json_encode(['source' => $file, 'file' => $output, 'cycles' => $cycles], JSON_THROW_ON_ERROR));
 echo "后台组件已生成 $output\n";

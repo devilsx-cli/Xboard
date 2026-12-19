@@ -55,8 +55,13 @@ class UserObserver
   {
     User::withoutEvents(function () use ($user) {
       $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-      $user->next_reset_at = $nextResetTime?->timestamp;
-      $user->save();
+      $next = $nextResetTime?->timestamp;
+      if ($next !== $user->next_reset_at) {
+        // Another request may have committed a newer schedule since the read.
+        User::whereKey($user->id)->where('plan_id', $user->plan_id)
+          ->where('expired_at', $user->expired_at)->where('next_reset_at', $user->next_reset_at)
+          ->update(['next_reset_at' => $next]);
+      }
     });
   }
 }

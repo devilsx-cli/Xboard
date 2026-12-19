@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\OrderService;
+use App\Services\SubscriptionCycleService;
 use App\Services\PlanService;
 use App\Services\UserService;
 use App\Utils\Helper;
@@ -264,6 +265,7 @@ class OrderController extends Controller
                 $order->type = Order::TYPE_NEW_PURCHASE;
             }
 
+            app(SubscriptionCycleService::class)->prepare($order, $user, 'extend', null);
             $orderService->setInvite($user);
 
             if (!$order->save()) {

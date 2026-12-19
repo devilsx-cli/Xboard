@@ -5,7 +5,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no" />
   <title>{{$title}}</title>
-  <script type="module" crossorigin src="/theme/{{$theme}}/assets/umi.js"></script>
+  @php
+    $entry = "/theme/$theme/assets/umi.js";
+    $advance = (bool) admin_setting('advance_cycle_enable', false);
+    $choice = (int) admin_setting('renew_order_event_id', 0) === 2;
+    $manifest = public_path('assets/admin/operations.json');
+    if (($advance || $choice) && is_file($manifest)) {
+        $cycleEntry = json_decode(file_get_contents($manifest), true)['cycles'] ?? '';
+        if (preg_match('~^assets/xboard-cycles-[a-f0-9]{16}\.js$~', $cycleEntry) && is_file(public_path('assets/admin/' . $cycleEntry))) {
+            $entry = '/assets/admin/' . $cycleEntry;
+        }
+    }
+  @endphp
+  <script type="module" crossorigin src="{{ $entry }}"></script>
 </head>
 
 <body>
@@ -15,6 +27,7 @@
     window.settings = {
       title: '{{$title}}',
       assets_path: '/theme/{{$theme}}/assets',
+      cycleOptions: { advance: @json($advance), choice: @json($choice), percent: {{ (int) admin_setting('advance_cycle_percent', 100) }} },
       theme: {
         color: '{{ $theme_config['theme_color'] ?? "default" }}',
       },

@@ -81,7 +81,9 @@ class OrderController extends Controller
             $user,
             $plan,
             $request->input('period'),
-            $request->input('coupon_code')
+            $request->input('coupon_code'),
+            $request->input('renewal_mode', 'extend'),
+            $request->input('cycle_confirmation')
         );
 
         return $this->success($order->trade_no);

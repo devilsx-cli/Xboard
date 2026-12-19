@@ -73,13 +73,29 @@ function OperationsTicketSearch({email, onSearch}) {
     });
 }
 
-function OperationsLimit({form, name, label, help, integer = false}) {
+function OperationsCycleSettings({form}) {
+    const enabled = form.watch("advance_cycle_enable");
+    const choice = Number(form.watch("renew_order_event_id")) === 2;
+    return Q.jsxs("div", {className: "space-y-3", children: [
+        Q.jsxs("label", {className: "flex items-center gap-2 text-base font-medium", children: [
+            Q.jsx("input", {type: "checkbox", checked: !!enabled, className: "size-4",
+                onChange: event => form.setValue("advance_cycle_enable", event.target.checked, {shouldDirty: true})}),
+            "允许提前进入下一周期"
+        ]}),
+        Q.jsx("p", {className: "text-sm text-muted-foreground", children:
+            "适用于按到期日每月重置的套餐。用户确认后立即使用已购的下一期，无需付款，剩余有效期相应缩短。"}),
+        (enabled || choice) && Q.jsx(OperationsLimit, {form, name: "advance_cycle_percent", label: "已用流量比例（%）",
+            help: "50 至 100，默认 100。提前进入和自主续费立即生效共用此条件。", integer: true, min: 50, max: 100})
+    ]});
+}
+
+function OperationsLimit({form, name, label, help, integer = false, min = 0, max}) {
     const current = form.watch(name);
     const [draft, setDraft] = H.useState("");
     H.useEffect(() => setDraft(current == null ? "" : String(current)), [current]);
     return Q.jsxs("div", {className: "space-y-2", children: [
         Q.jsx("label", {htmlFor: name, className: "text-base font-medium", children: label}),
-        Q.jsx(u8e, {id: name, type: "number", min: 0, max: integer ? 1000 : 21474836.47,
+        Q.jsx(u8e, {id: name, type: "number", min, max: max ?? (integer ? 1000 : 21474836.47),
             step: integer ? 1 : 0.01, inputMode: integer ? "numeric" : "decimal", value: draft,
             onChange: event => setDraft(event.target.value),
             onBlur: event => {
