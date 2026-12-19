@@ -20,7 +20,7 @@ final class SubscriptionCycleController extends Controller
         $period = isset($input['period']) ? PlanService::getPeriodKey($input['period']) : null;
         $data = $period && (int) $input['plan_id'] !== (int) $user->plan_id
             ? ['eligible' => false] : $cycles->preview($user, $period);
-        return $this->success($data)->header('Cache-Control', 'private, no-store');
+        return $this->success($data + $cycles->previewPolicy())->header('Cache-Control', 'private, no-store');
     }
 
     public function advance(Request $request, SubscriptionCycleService $cycles)

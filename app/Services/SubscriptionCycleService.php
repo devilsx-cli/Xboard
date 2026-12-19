@@ -28,6 +28,17 @@ final class SubscriptionCycleService
         return $percent >= 50 && $percent <= 100 ? $percent : 100;
     }
 
+    /** Authenticated themes need the policy even when no cycle change is offered. */
+    public function previewPolicy(): array
+    {
+        $mode = (int) admin_setting('renew_order_event_id', 0);
+        return [
+            'renew_order_event_id' => in_array($mode, [0, 1, self::USER_CHOICE], true) ? $mode : 0,
+            'advance_cycle_enable' => (bool) admin_setting('advance_cycle_enable', false),
+            'advance_cycle_percent' => $this->threshold(),
+        ];
+    }
+
     private function snapshot(User $user, ?string $period): array
     {
         return [

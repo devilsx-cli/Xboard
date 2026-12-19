@@ -34,6 +34,18 @@
 | 普通续费 | `POST /order/save` | 原请求不变 |
 | 付款后立即生效 | `POST /order/save` | 原参数加 `renewal_mode=restart`、`cycle_confirmation`，后者取本次续费预览的 `confirmation`。仍返回订单号，按原流程支付 |
 
+两种预览在成功时均返回以下字段，包括 `eligible=false` 的情况。旧版面板缺少字段时，主题应显示通用提示，不能据此推断是否重置流量。
+
+| 字段 | 含义 |
+| --- | --- |
+| `renew_order_event_id` | 数字。0 仅延期，1 延期并重置，2 用户自主选择。 |
+| `advance_cycle_enable` | 布尔值。是否开放提前使用已购周期。此开关与付费续费方式独立。 |
+| `advance_cycle_percent` | 数字。允许提前使用或付费立即生效所需的最低已用流量百分比，默认 100。 |
+
+待支付的周期续费订单在 `GET /order/fetch` 和 `GET /order/detail` 中提供 `renewal_effect`，用于恢复付款页提示。`extend` 表示普通延期，`reset` 表示延期并重置，`restart` 表示已选择付款后立即开始新周期。优先读取订单保存的选择，未保存选择的旧单按当前续费设置提示。其他订单不返回此字段。该提示不代表已开通，最终结果以支付时复核为准。
+
+已返回这些字段的面板无需再叠加主题附带的续费补丁。请勿缓存预览响应或记录其中的确认凭据。
+
 只有 `eligible=true` 时才显示对应操作。`action=advance` 对应已购周期，`action=restart` 对应付费续费。请同时告知当前到期时间 `old_expired_at`、普通续费后的到期时间 `normal_expired_at`、预计新到期时间 `new_expired_at`、新周期流量 `quota` 和将放弃的本期流量 `remaining`。若 `new_next_reset_at` 等于到期时间，到期时不会再额外发放流量。
 
 续费预览若返回 `reason=future_reset`，应提示用户本次续费只延期，流量在 `old_next_reset_at` 恢复。若同时返回 `can_advance=true`，可引导用户使用已购下一期，无需再付款。

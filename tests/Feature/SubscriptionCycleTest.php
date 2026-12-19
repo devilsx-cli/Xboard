@@ -83,6 +83,66 @@ final class SubscriptionCycleTest extends TestCase
         $service->open();
     }
 
+    public function test_standalone_themes_can_distinguish_disabled_reset_and_choice_without_an_offer(): void
+    {
+        $this->buyer->update(['d' => 0]);
+        foreach ([0, 1, 2] as $mode) {
+            admin_setting([
+                'renew_order_event_id' => $mode,
+                'advance_cycle_enable' => $mode === 1,
+                'advance_cycle_percent' => $mode === 2 ? 49 : 85,
+            ]);
+            $expected = [
+                'eligible' => false,
+                'renew_order_event_id' => $mode,
+                'advance_cycle_enable' => $mode === 1,
+                'advance_cycle_percent' => $mode === 2 ? 100 : 85,
+            ];
+            foreach (['', '?plan_id=' . $this->plan->id . '&period=month_price', '?plan_id=999999&period=monthly'] as $query) {
+                $response = $this->getJson(self::ADVANCE . '/preview' . $query)->assertOk();
+                $this->assertSame($expected, $response->json('data'));
+                $response->assertHeader('Cache-Control', 'no-store, private');
+            }
+        }
+        $this->assertSame(0, Order::count());
+        $this->assertSame(0, TrafficResetLog::count());
+    }
+
+    public function test_pending_renewal_effect_follows_saved_terms_and_only_appears_for_recurring_renewals(): void
+    {
+        $this->paid();
+        admin_setting(['renew_order_event_id' => 2]);
+        $order = $this->save();
+        $detail = '/api/v1/user/order/detail?trade_no=' . $order->trade_no;
+        $list = '/api/v1/user/order/fetch?status=0';
+
+        // The order was submitted as an extension before the admin changed the default.
+        admin_setting(['renew_order_event_id' => 1]);
+        $this->getJson($detail)->assertOk()->assertJsonPath('data.renewal_effect', 'extend')
+            ->assertJsonMissingPath('data.cycle_terms');
+        $this->getJson($list)->assertOk()->assertJsonPath('data.0.renewal_effect', 'extend')
+            ->assertJsonMissingPath('data.0.cycle_terms');
+        $order->cycle_terms = null;
+        $order->period = 'month_price';
+        $order->save();
+        $this->getJson($detail)->assertOk()->assertJsonPath('data.renewal_effect', 'reset');
+        admin_setting(['renew_order_event_id' => 0]);
+        $this->getJson($detail)->assertOk()->assertJsonPath('data.renewal_effect', 'extend');
+
+        foreach ([
+            [Order::TYPE_RENEWAL, Plan::PERIOD_ONETIME],
+            [Order::TYPE_RENEWAL, Plan::PERIOD_RESET_TRAFFIC],
+            [Order::TYPE_RESET_TRAFFIC, Plan::PERIOD_RESET_TRAFFIC],
+            [Order::TYPE_NEW_PURCHASE, Plan::PERIOD_MONTHLY],
+            [Order::TYPE_UPGRADE, Plan::PERIOD_MONTHLY],
+        ] as [$type, $period]) {
+            $order->update(compact('type', 'period'));
+            $this->getJson($detail)->assertOk()->assertJsonMissingPath('data.renewal_effect');
+        }
+        $order->update(['type' => Order::TYPE_RENEWAL, 'period' => Plan::PERIOD_MONTHLY, 'status' => Order::STATUS_CANCELLED]);
+        $this->getJson($detail)->assertOk()->assertJsonMissingPath('data.renewal_effect');
+    }
+
     public function test_disabled_by_default_and_existing_reset_option_still_works(): void
     {
         $this->paid();
@@ -154,6 +214,7 @@ final class SubscriptionCycleTest extends TestCase
         $this->buyer->update(['expired_at' => $this->at('2032-02-20')]);
         $this->paid('2032-01-20', Plan::PERIOD_MONTHLY);
         $offer = $this->preview(true);
+        $this->assertSame(2, $offer['renew_order_event_id']);
         $this->assertSame($this->at('2032-03-20'), $offer['normal_expired_at']);
         $this->assertSame($this->at('2032-02-23'), $offer['new_expired_at']);
         $this->postJson(self::SAVE, [
@@ -162,9 +223,13 @@ final class SubscriptionCycleTest extends TestCase
         $order = $this->save(['renewal_mode' => 'restart', 'cycle_confirmation' => $offer['confirmation']]);
         $this->assertSame(Order::TYPE_RENEWAL, $order->type);
         $this->assertSame($this->at('2032-02-20'), $this->buyer->refresh()->expired_at);
-        $this->getJson('/api/v1/user/order/detail?trade_no=' . $order->trade_no)->assertOk()->assertJsonMissingPath('data.cycle_terms');
+        $detail = '/api/v1/user/order/detail?trade_no=' . $order->trade_no;
         admin_setting(['renew_order_event_id' => 1]);
+        $this->getJson($detail)->assertOk()->assertJsonPath('data.renewal_effect', 'restart')
+            ->assertJsonMissingPath('data.cycle_terms')->assertJsonMissingPath('data.cycle_confirmation');
         $this->pay($order);
+        $this->getJson($detail)->assertOk()->assertJsonMissingPath('data.renewal_effect')
+            ->assertJsonMissingPath('data.cycle_terms');
         $this->assertSame($this->at('2032-02-23'), $this->buyer->refresh()->expired_at);
         $this->assertSame(0, $this->buyer->d);
         $this->assertSame(1, TrafficResetLog::count());
