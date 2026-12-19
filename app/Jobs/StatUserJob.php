@@ -3,8 +3,8 @@
 
 namespace App\Jobs;
 
-use App\Models\StatUser;
 use App\Models\User;
+use App\Services\TrafficStatWriter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -60,9 +60,26 @@ class StatUserJob implements ShouldQueue
             // takes the same lock before deleting the account's statistics.
             $userIds = User::query()->whereIntegerInRaw('id', array_keys($data))
                 ->orderBy('id')->lockForUpdate()->pluck('id');
+            if ($userIds->isEmpty()) {
+                return;
+            }
+
+            // Do not UPDATE missing keys under InnoDB REPEATABLE READ. Concurrent
+            // first reports would lock the same index gap before both insert.
+            // SQL DECIMAL(10,2) rounds the stored key. SQLite retains the actual
+            // rate. In either case calculate bytes from the original rate.
+            $rate = (float) $this->server['rate'];
+            $key = [
+                'server_rate' => DB::getDriverName() === 'sqlite' ? $rate : round($rate, 2),
+                'record_at' => $recordAt,
+                'record_type' => $this->recordType,
+            ];
+            $existing = DB::table('v2_stat_user')->where($key)
+                ->whereIntegerInRaw('user_id', $userIds->all())
+                ->pluck('user_id')->flip();
             foreach ($userIds as $uid) {
                 try {
-                    $this->processUserStat($uid, $data[$uid], $recordAt);
+                    $this->processUserStat($uid, $data[$uid], $key, $existing->has($uid));
                 } catch (\Exception $e) {
                     Log::error('StatUserJob failed for user ' . $uid . ': ' . $e->getMessage());
                     throw $e;
@@ -71,86 +88,11 @@ class StatUserJob implements ShouldQueue
         }, 3);
     }
 
-    protected function processUserStat(int $uid, array $v, int $recordAt): void
+    protected function processUserStat(int $uid, array $v, array $key, bool $exists): void
     {
-        $driver = config('database.default');
-        if ($driver === 'sqlite') {
-            $this->processUserStatForSqlite($uid, $v, $recordAt);
-        } elseif ($driver === 'pgsql') {
-            $this->processUserStatForPostgres($uid, $v, $recordAt);
-        } else {
-            $this->processUserStatForOtherDatabases($uid, $v, $recordAt);
-        }
-    }
-
-    protected function processUserStatForSqlite(int $uid, array $v, int $recordAt): void
-    {
-        $attributes = [
-            'user_id' => $uid,
-            'server_rate' => $this->server['rate'],
-            'record_at' => $recordAt,
-            'record_type' => $this->recordType,
-        ];
-        $record = StatUser::where($attributes)->first();
-        $u = (int) ($v[0] * $this->server['rate']);
-        $d = (int) ($v[1] * $this->server['rate']);
-
-        if ($record) {
-            $record->update(['u' => $record->u + $u, 'd' => $record->d + $d]);
-        } else {
-            StatUser::create($attributes + ['u' => $u, 'd' => $d]);
-        }
-    }
-
-    protected function processUserStatForOtherDatabases(int $uid, array $v, int $recordAt): void
-    {
-        StatUser::upsert(
-            [
-                'user_id' => $uid,
-                'server_rate' => $this->server['rate'],
-                'record_at' => $recordAt,
-                'record_type' => $this->recordType,
-                'u' => intval($v[0] * $this->server['rate']),
-                'd' => intval($v[1] * $this->server['rate']),
-                'created_at' => time(),
-                'updated_at' => time(),
-            ],
-            ['user_id', 'server_rate', 'record_at', 'record_type'],
-            [
-                'u' => DB::raw("u + VALUES(u)"),
-                'd' => DB::raw("d + VALUES(d)"),
-                'updated_at' => time(),
-            ]
-        );
-    }
-
-    /**
-     * PostgreSQL upsert with arithmetic increments using ON CONFLICT ... DO UPDATE
-     */
-    protected function processUserStatForPostgres(int $uid, array $v, int $recordAt): void
-    {
-        $table = (new StatUser())->getTable();
-        $now = time();
-        $u = intval($v[0] * $this->server['rate']);
-        $d = intval($v[1] * $this->server['rate']);
-
-        $sql = "INSERT INTO {$table} (user_id, server_rate, record_at, record_type, u, d, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (user_id, server_rate, record_at)
-                DO UPDATE SET
-                    u = {$table}.u + EXCLUDED.u,
-                    d = {$table}.d + EXCLUDED.d,
-                    updated_at = EXCLUDED.updated_at";
-
-        DB::statement($sql, [
-            $uid,
-            $this->server['rate'],
-            $recordAt,
-            $this->recordType,
-            $u,
-            $d,
-            $now,
-            $now,
-        ]);
+        $rate = $this->server['rate'];
+        // Match the integer account counters instead of truncating fractional bytes.
+        TrafficStatWriter::increment('v2_stat_user', ['user_id' => $uid] + $key,
+            (int) round($v[0] * $rate), (int) round($v[1] * $rate), $exists);
     }
 }

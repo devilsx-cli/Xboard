@@ -3,8 +3,7 @@
 
 namespace App\Jobs;
 
-use App\Models\Server;
-use App\Models\StatServer;
+use App\Services\TrafficStatWriter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -83,81 +82,11 @@ class StatServerJob implements ShouldQueue
 
     protected function processServerStat(int $u, int $d, int $recordAt): void
     {
-        $driver = config('database.default');
-        if ($driver === 'sqlite') {
-            $this->processServerStatForSqlite($u, $d, $recordAt);
-        } elseif ($driver === 'pgsql') {
-            $this->processServerStatForPostgres($u, $d, $recordAt);
-        } else {
-            $this->processServerStatForOtherDatabases($u, $d, $recordAt);
-        }
-    }
-
-    protected function processServerStatForSqlite(int $u, int $d, int $recordAt): void
-    {
-        $attributes = [
-            'record_at' => $recordAt,
+        TrafficStatWriter::increment('v2_stat_server', [
             'server_id' => $this->server['id'],
             'server_type' => $this->protocol,
+            'record_at' => $recordAt,
             'record_type' => $this->recordType,
-        ];
-        $record = StatServer::where($attributes)->first();
-
-        if ($record) {
-            $record->update(['u' => $record->u + $u, 'd' => $record->d + $d]);
-        } else {
-            StatServer::create($attributes + ['u' => $u, 'd' => $d]);
-        }
-    }
-
-    protected function processServerStatForOtherDatabases(int $u, int $d, int $recordAt): void
-    {
-        StatServer::upsert(
-            [
-                'record_at' => $recordAt,
-                'server_id' => $this->server['id'],
-                'server_type' => $this->protocol,
-                'record_type' => $this->recordType,
-                'u' => $u,
-                'd' => $d,
-                'created_at' => time(),
-                'updated_at' => time(),
-            ],
-            ['server_id', 'server_type', 'record_at', 'record_type'],
-            [
-                'u' => DB::raw("u + VALUES(u)"),
-                'd' => DB::raw("d + VALUES(d)"),
-                'updated_at' => time(),
-            ]
-        );
-    }
-
-    /**
-     * PostgreSQL upsert with arithmetic increments using ON CONFLICT ... DO UPDATE
-     */
-    protected function processServerStatForPostgres(int $u, int $d, int $recordAt): void
-    {
-        $table = (new StatServer())->getTable();
-        $now = time();
-
-        // Use parameter binding to avoid SQL injection and keep maintainability
-        $sql = "INSERT INTO {$table} (record_at, server_id, server_type, record_type, u, d, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (server_id, server_type, record_at)
-                DO UPDATE SET
-                    u = {$table}.u + EXCLUDED.u,
-                    d = {$table}.d + EXCLUDED.d,
-                    updated_at = EXCLUDED.updated_at";
-
-        DB::statement($sql, [
-            $recordAt,
-            $this->server['id'],
-            $this->protocol,
-            $this->recordType,
-            $u,
-            $d,
-            $now,
-            $now,
-        ]);
+        ], $u, $d);
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\StatUserJob;
 use App\Models\Plan;
 use App\Models\Server;
 use App\Models\User;
@@ -28,6 +29,28 @@ class AdminMonitoringTest extends TestCase
     private function url(string $path): string
     {
         return '/api/v2/' . admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))) . $path;
+    }
+
+    public function test_today_traffic_rank_groups_rates_without_mixing_accounts_or_days(): void
+    {
+        Sanctum::actingAs($this->account('admin', ['is_admin' => true]));
+        $first = $this->account('first');
+        $second = $this->account('second');
+        $today = strtotime('today');
+        (new StatUserJob(['rate' => 1], [$second->id => [500, 700]], 'vless', 'd', $today - 1))->handle();
+        (new StatUserJob(['rate' => 1], [$first->id => [3, 7], $second->id => [12, 8]], 'vless', 'd', $today))->handle();
+        (new StatUserJob(['rate' => 2], [$first->id => [5, 5]], 'anytls', 'd', $today))->handle();
+        (new StatUserJob(['rate' => 1], [$first->id => [1, 2]], 'vless', 'd', $today))->handle();
+
+        $url = $this->url('/stat/getTrafficRank') . '?' . http_build_query([
+            'type' => 'user', 'start_time' => $today, 'end_time' => $today + 86400,
+        ]);
+        $response = $this->getJson($url)->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame($first->email, $response->json('data.0.name'));
+        $this->assertSame(33, (int) $response->json('data.0.value'));
+        $this->assertSame($second->email, $response->json('data.1.name'));
+        $this->assertSame(20, (int) $response->json('data.1.value'));
+        $this->assertSame(1200, (int) $response->json('data.1.previousValue'));
     }
 
     public function test_plan_count_uses_actual_quota_only_for_non_expiring_users(): void
